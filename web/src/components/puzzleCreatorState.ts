@@ -62,6 +62,40 @@ export function popUndoHistory(history: VisualState[]): { nextHistory: VisualSta
   }
 }
 
+// Association lifetime follows editor operations, not equality with an old import
+// snapshot: erasing and repainting the same cells must not revive old selectors.
+// Return new maps so undo's previous state retains its original associations.
+export function reconcileAuthoringAssociations(previous: VisualState, next: VisualState): VisualState {
+  const liveBlocks = new Set(next.blocks
+    .filter((block) => next.startGrid.some((row) => row.includes(block.id)))
+    .map((block) => block.id))
+  const lostBlocks = new Set(previous.blocks
+    .filter((block) => !liveBlocks.has(block.id))
+    .map((block) => block.id))
+  const liveTargets = new Set(next.winGrid.flat().filter((cell) => cell !== '' && cell !== '?'))
+  const targetMatches = Object.fromEntries(Object.entries(next.targetMatches ?? {})
+    .filter(([id]) => !lostBlocks.has(id) && liveTargets.has(id)))
+  const importedBlockSnapshots = Object.fromEntries(Object.entries(next.importedBlockSnapshots ?? {})
+    .filter(([id]) => !lostBlocks.has(id)))
+  let importedWin = next.importedWin
+  if (importedWin) {
+    const lostAssociation = Object.values(importedWin.targetBlockIds).some((id) => lostBlocks.has(id))
+    if (previous.winType !== next.winType ||
+        (importedWin.condition.type !== 'any_of' &&
+          (lostAssociation || JSON.stringify(previous.winGrid) !== JSON.stringify(next.winGrid)))) {
+      importedWin = undefined
+    } else if (lostAssociation) {
+      // Preserve any_of's actual contract; only detach its preview block IDs.
+      importedWin = {
+        ...importedWin,
+        targetBlockIds: Object.fromEntries(Object.entries(importedWin.targetBlockIds)
+          .filter(([, id]) => !lostBlocks.has(id))),
+      }
+    }
+  }
+  return { ...next, targetMatches, importedBlockSnapshots, importedWin }
+}
+
 export function applyVisualStateChange(
   previous: VisualState,
   next: VisualState,

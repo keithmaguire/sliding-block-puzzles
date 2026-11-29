@@ -1,4 +1,4 @@
-.PHONY: all build wasm solve test clean serve https-serve serve-https cert-https
+.PHONY: all build wasm solve test test-wasm clean serve https-serve serve-https cert-https
 
 # Build everything: Go WASM + React app
 all: build
@@ -22,6 +22,10 @@ solve:
 # Run Go tests
 test:
 	cd core && go test ./...
+
+# Run real Go WASM/JavaScript boundary regressions (requires Node).
+test-wasm:
+	bash scripts/test_wasm_runtime.sh
 
 # Serve the production build locally (requires a static file server)
 serve:

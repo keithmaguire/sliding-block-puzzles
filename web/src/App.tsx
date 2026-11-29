@@ -67,6 +67,8 @@ export default function App() {
           <GameScreen
             puzzle={activePuzzle}
             api={api}
+            active={view === 'game'}
+            sessionMode={gameReturnView === 'creator' ? 'preview' : 'persistent'}
             onBack={() => { setActivePuzzle(null); setView(gameReturnView) }}
             onDocs={() => openDocs('game')}
           />

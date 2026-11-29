@@ -273,6 +273,10 @@ export function normalizePuzzleJSONInput(input: unknown): PuzzleJSON {
   if (!raw.board || typeof raw.board !== 'object' || Array.isArray(raw.board)) {
     throw new Error('Puzzle JSON is missing a valid board')
   }
+  const { width, height } = raw.board
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 2 || height < 2) {
+    throw new Error('Puzzle JSON board width and height must be integers >= 2')
+  }
   if (!Array.isArray(raw.blocks)) {
     throw new Error('Puzzle JSON is missing a valid blocks array')
   }
@@ -280,8 +284,10 @@ export function normalizePuzzleJSONInput(input: unknown): PuzzleJSON {
     throw new Error('Puzzle JSON is missing win_condition')
   }
 
+  const blockIds = new Set<string>()
+  const occupied = new Set<string>()
   for (const block of raw.blocks as unknown[]) {
-    validateBlock(block)
+    validateBlock(block, width, height, blockIds, occupied)
   }
   validateWinCondition(raw.win_condition as Record<string, unknown>, true)
 
@@ -298,12 +304,39 @@ export function normalizePuzzleJSONInput(input: unknown): PuzzleJSON {
   }
 }
 
-function validateBlock(block: unknown) {
+function validateBlock(block: unknown, width: number, height: number, blockIds: Set<string>, occupied: Set<string>) {
   if (!block || typeof block !== 'object' || Array.isArray(block)) {
     throw new Error('Puzzle JSON blocks must be objects')
   }
   const blockObj = block as Record<string, unknown>
-  assertAllowedKeys(blockObj, ['id', 'movable', 'cells', 'appearance'], 'block')
+  assertAllowedKeys(blockObj, ['id', 'movable', 'movement', 'cells', 'appearance'], 'block')
+  if (typeof blockObj.id !== 'string' || blockObj.id.trim() === '') {
+    throw new Error('Puzzle JSON block id must be a non-empty string')
+  }
+  if (blockIds.has(blockObj.id)) {
+    throw new Error(`Puzzle JSON duplicate block id "${blockObj.id}"`)
+  }
+  blockIds.add(blockObj.id)
+  if ('movement' in blockObj && blockObj.movement !== 'vertical' && blockObj.movement !== 'horizontal') {
+    throw new Error('Puzzle JSON block movement must be vertical or horizontal')
+  }
+  if (!Array.isArray(blockObj.cells) || blockObj.cells.length === 0) {
+    throw new Error('Puzzle JSON block cells must be a non-empty array')
+  }
+  for (const cell of blockObj.cells) {
+    if (!Array.isArray(cell) || cell.length !== 2 || !Number.isInteger(cell[0]) || !Number.isInteger(cell[1])) {
+      throw new Error('Puzzle JSON block cells must contain exactly two integers')
+    }
+    const [col, row] = cell as [number, number]
+    if (col < 0 || col >= width || row < 0 || row >= height) {
+      throw new Error(`Puzzle JSON block "${blockObj.id}" cell is outside board bounds`)
+    }
+    const key = `${col},${row}`
+    if (occupied.has(key)) {
+      throw new Error(`Puzzle JSON duplicate or overlapping block cell (${col},${row})`)
+    }
+    occupied.add(key)
+  }
   const appearance = blockObj.appearance
   if (!appearance || typeof appearance !== 'object' || Array.isArray(appearance)) {
     throw new Error('Puzzle JSON block appearance must be an object')

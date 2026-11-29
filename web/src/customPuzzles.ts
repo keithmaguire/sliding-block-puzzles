@@ -77,6 +77,22 @@ export function saveCustomPuzzleRecord(record: CustomPuzzleRecord): void {
   saveJsonToStorage(KEY, list)
 }
 
+// Editor state carries gameplay/display fields, not library placement. Preserve the
+// latest saved group when overwriting an existing entry from the editor.
+export function saveAuthoredCustomPuzzleRecord(record: CustomPuzzleRecord): void {
+  const existing = readCustomPuzzleRecords().find((entry) => entry.puzzle.id === record.puzzle.id)
+  saveCustomPuzzleRecord({
+    ...record,
+    metadata: {
+      ...record.metadata,
+      ...(existing ? {
+        group_id: existing.metadata.group_id,
+        group_title: existing.metadata.group_title,
+      } : {}),
+    },
+  })
+}
+
 export function updateCustomPuzzleMetadata(id: string, metadata: PuzzleMetadata): void {
   const list = readCustomPuzzleRecords()
   const idx = list.findIndex((entry) => entry.puzzle.id === id)

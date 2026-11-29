@@ -6,6 +6,9 @@ import "fmt"
 // A move is legal when the block exists, is movable by the player, and every
 // destination cell is in-bounds and unoccupied by another block.
 func (gs *GameState) CanMove(blockID string, dir Direction) bool {
+	if _, err := ParseDirection(string(dir)); err != nil {
+		return false
+	}
 	b, ok := gs.Blocks[blockID]
 	if !ok || !b.Movable {
 		return false
@@ -115,6 +118,9 @@ func (gs *GameState) RestoreState(blocks map[string][]Cell, moveCount int) error
 		}
 		if len(cells) != len(blk.Cells) {
 			return fmt.Errorf("restore state cell count mismatch for block %q", id)
+		}
+		if !shapesEqual(normaliseShape(cells), normaliseShape(blk.Cells)) {
+			return fmt.Errorf("restore state shape mismatch for block %q", id)
 		}
 		for _, c := range cells {
 			if !gs.Board.InBounds(c) {

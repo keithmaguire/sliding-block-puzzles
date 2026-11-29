@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { PuzzleApi } from '../wasm'
 import type { PlayablePuzzle, WinCondition } from '../puzzleTypes'
 import { buildBlockMeta, getSupportedSetupOptions } from '../puzzleTypes'
@@ -6,14 +6,13 @@ import { recordSolve } from '../progress'
 import { Board } from './Board'
 import { WinPreview } from './WinPreview'
 import { useGameControls } from './useGameControls'
-import type { WasmOk } from '../wasm'
 import { removeBlocks, shufflePuzzle } from '../gameSetup'
 import { difficultyColor } from './difficultyColor'
-import { clearPuzzleSession, getPuzzleSession, savePuzzleSession, serializeWasmBlocks, sessionBlocksToWasm, shouldPersistPuzzleSession } from '../puzzleSession'
-import { computeBoardDisplayWidth, countRemovedSetupBlocks, getInitialShuffleAvailability } from './gameSetupState'
+import { clearPuzzleSession, puzzleDefinitionKey } from '../puzzleSession'
+import { computeBoardDisplayWidth, countRemovedSetupBlocks } from './gameSetupState'
 import { appendDebugLog } from '../debugLog'
-import { shouldReloadGameState } from './gameScreenUtils'
-import type { GameLoadKey } from './gameScreenUtils'
+import { getLoadedGameState, persistGameState, shouldReloadGameState } from './gameScreenUtils'
+import type { GameLoadKey, LoadedGameState, SessionMode } from './gameScreenUtils'
 import { CELL_SIZE } from './blockGeometry'
 import { iconBtnStyle } from './sharedStyles'
 import { CogIcon } from './sharedUi'
@@ -29,62 +28,8 @@ interface GameScreenProps {
   api: PuzzleApi
   onBack: () => void
   onDocs: () => void
-}
-
-interface LoadedGameState {
-  playPuzzle: PlayablePuzzle
-  restored: WasmOk | null
-  loadError: string | null
-  removableIds: Set<string>
-  shuffleAvailable: boolean
-  won: boolean
-}
-
-function loadPlayState(api: PuzzleApi, basePuzzle: PlayablePuzzle, session = getPuzzleSession(basePuzzle.id)) {
-  const playPuzzle = session?.puzzle ?? basePuzzle
-  const loaded = api.loadPuzzle(JSON.stringify(playPuzzle))
-  appendDebugLog('game.loadPuzzle', { puzzleId: playPuzzle.id, fromSession: Boolean(session), ok: loaded.ok })
-  let restored =
-    loaded.ok && session && session.puzzle.id === playPuzzle.id
-      ? api.restoreState(sessionBlocksToWasm(session.blocks), session.moveCount)
-      : loaded
-
-  if (loaded.ok && session && session.puzzle.id === playPuzzle.id) {
-    appendDebugLog('game.restoreState', {
-      puzzleId: playPuzzle.id,
-      ok: restored.ok,
-      moveCount: session.moveCount,
-      blockIds: Object.keys(session.blocks),
-    })
-  }
-
-  if (!restored.ok && loaded.ok && session) {
-    clearPuzzleSession(basePuzzle.id)
-    appendDebugLog('game.restoreState.failed', { puzzleId: basePuzzle.id, error: restored.error })
-    restored = loaded
-  }
-
-  return { playPuzzle, restored }
-}
-
-function getLoadedGameState(api: PuzzleApi, puzzle: PlayablePuzzle): LoadedGameState {
-  const session = getPuzzleSession(puzzle.id)
-  const initialLoad = loadPlayState(api, puzzle, session)
-  const loadedWon = initialLoad.restored.ok ? initialLoad.restored.won : false
-  const loadedMoveCount = initialLoad.restored.ok ? initialLoad.restored.moveCount : 0
-  const allowShuffle = getSupportedSetupOptions(initialLoad.playPuzzle)?.allow_shuffle === true
-  // If a fresh (no session) puzzle starts already satisfying the win condition at move 0
-  // with shuffle enabled, the player hasn't actually played yet — don't flag it as won
-  // so the shuffle button is shown and the win banner is suppressed.
-  const startingWonNeedsPlay = !session && loadedWon && loadedMoveCount === 0 && allowShuffle
-  return {
-    playPuzzle: initialLoad.playPuzzle,
-    restored: initialLoad.restored.ok ? initialLoad.restored : null,
-    loadError: initialLoad.restored.ok ? null : initialLoad.restored.error,
-    removableIds: new Set(getSupportedSetupOptions(initialLoad.playPuzzle)?.removable_blocks ?? []),
-    shuffleAvailable: getInitialShuffleAvailability(puzzle, session?.shuffleAvailable),
-    won: startingWonNeedsPlay ? false : loadedWon,
-  }
+  active?: boolean
+  sessionMode?: SessionMode
 }
 
 function readViewport() {
@@ -92,11 +37,12 @@ function readViewport() {
   return { width: window.innerWidth, height: window.innerHeight }
 }
 
-export function GameScreen({ puzzle, api, onBack, onDocs }: GameScreenProps) {
-  const [gameLoad, setGameLoad] = useState<LoadedGameState>(() => getLoadedGameState(api, puzzle))
+export function GameScreen({ puzzle, api, onBack, onDocs, active = true, sessionMode = 'persistent' }: GameScreenProps) {
+  const definitionKey = puzzleDefinitionKey(puzzle)
+  const [gameLoad, setGameLoad] = useState<LoadedGameState>(() => getLoadedGameState(api, puzzle, sessionMode))
   const [viewport, setViewport] = useState(readViewport)
   const progressRecorded = useRef(gameLoad.won)
-  const lastLoadedRef = useRef<GameLoadKey>({ api, puzzleId: puzzle.id })
+  const lastLoadedRef = useRef<GameLoadKey>({ api, puzzleId: puzzle.id, definitionKey, sessionMode })
 
   const { playPuzzle, restored: state, won, loadError, removableIds, shuffleAvailable } = gameLoad
 
@@ -109,14 +55,14 @@ export function GameScreen({ puzzle, api, onBack, onDocs }: GameScreenProps) {
   }, [])
 
   useEffect(() => {
-    if (!shouldReloadGameState(lastLoadedRef.current, api, puzzle.id)) return
+    if (!shouldReloadGameState(lastLoadedRef.current, api, puzzle.id, definitionKey, sessionMode)) return
 
-    lastLoadedRef.current = { api, puzzleId: puzzle.id }
-    const loaded = getLoadedGameState(api, puzzle)
+    lastLoadedRef.current = { api, puzzleId: puzzle.id, definitionKey, sessionMode }
+    const loaded = getLoadedGameState(api, puzzle, sessionMode)
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setGameLoad(loaded) // single atomic update driven by WASM engine reload
     progressRecorded.current = loaded.won
-  }, [api, puzzle])
+  }, [api, puzzle, definitionKey, sessionMode])
 
   const blockMeta = buildBlockMeta(playPuzzle)
   const puzzleMeta = { board: playPuzzle.board, blocks: blockMeta }
@@ -145,7 +91,7 @@ export function GameScreen({ puzzle, api, onBack, onDocs }: GameScreenProps) {
     const nextRemovableIds = new Set(getSupportedSetupOptions(nextPuzzle)?.removable_blocks ?? [])
     if (loaded.ok) {
       progressRecorded.current = loaded.won
-      if (loaded.won) clearPuzzleSession(nextPuzzle.id)
+      if (loaded.won && sessionMode === 'persistent') clearPuzzleSession(nextPuzzle.id)
       setGameLoad(g => ({ ...g, playPuzzle: nextPuzzle, removableIds: nextRemovableIds, restored: loaded, loadError: null, won: loaded.won }))
     } else {
       progressRecorded.current = false
@@ -158,6 +104,8 @@ export function GameScreen({ puzzle, api, onBack, onDocs }: GameScreenProps) {
     refreshState,
     state?.blocks ?? {},
     movableIds,
+    playPuzzle.board,
+    active,
   )
 
   function handleUndo() {
@@ -183,7 +131,7 @@ export function GameScreen({ puzzle, api, onBack, onDocs }: GameScreenProps) {
       recordSolve(playPuzzle.id, moveCount)
     }
     appendDebugLog('game.manualWin', { puzzleId: playPuzzle.id, moveCount })
-    clearPuzzleSession(playPuzzle.id)
+    if (sessionMode === 'persistent') clearPuzzleSession(playPuzzle.id)
     setGameLoad(g => ({ ...g, won: true }))
   }
 
@@ -233,40 +181,12 @@ export function GameScreen({ puzzle, api, onBack, onDocs }: GameScreenProps) {
     onBlockPointerDown(blockId, e)
   }
 
-  const savePuzzleState = useCallback(() => {
-    if (!state) return
-    const blocks = serializeWasmBlocks(state.blocks)
-    const snapshotPuzzle: PlayablePuzzle = {
-      ...playPuzzle,
-      blocks: playPuzzle.blocks
-        .filter((block) => block.id in blocks)
-        .map((block) => ({ ...block, cells: blocks[block.id] })),
-    }
-    const currentPuzzleId = puzzle.id
-    savePuzzleSession(currentPuzzleId, {
-      puzzle: snapshotPuzzle,
-      blocks,
-      moveCount: state.moveCount,
-      shuffleAvailable,
-    })
-    appendDebugLog('game.saveSession', { puzzleId: currentPuzzleId, moveCount: state.moveCount, blockIds: Object.keys(blocks) })
-  }, [playPuzzle, puzzle.id, shuffleAvailable, state])
-
   useEffect(() => {
-    if (!state || loadError) return
-    if (state.won) {
-      clearPuzzleSession(playPuzzle.id)
-      return
-    }
-    if (!shouldPersistPuzzleSession(puzzle, playPuzzle, state.moveCount, shuffleAvailable)) {
-      clearPuzzleSession(playPuzzle.id)
-      return
-    }
-    savePuzzleState()
-  }, [state, loadError, playPuzzle, puzzle, savePuzzleState, shuffleAvailable])
+    persistGameState(puzzle, gameLoad, sessionMode)
+  }, [puzzle, gameLoad, sessionMode])
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '0 clamp(12px, 4vw, 20px) 48px' }}>
+    <div data-active={active} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '0 clamp(12px, 4vw, 20px) 48px' }}>
 
       {/* Top bar */}
       <div style={topBarStyle}>

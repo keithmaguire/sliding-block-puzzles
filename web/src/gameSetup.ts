@@ -1,4 +1,4 @@
-import type { PuzzleJSON, PuzzleBlock } from './puzzleTypes'
+import type { PuzzleJSON } from './puzzleTypes'
 import { cellKey } from './components/blockGeometry'
 
 /** Remove the specified blocks from the puzzle. */
@@ -8,64 +8,51 @@ export function removeBlocks(puzzle: PuzzleJSON, blockIds: string[]): PuzzleJSON
   return { ...puzzle, blocks: puzzle.blocks.filter((b) => !idSet.has(b.id)) }
 }
 
-/** Shape of a block: cell offsets from its top-left anchor. */
-function blockShape(cells: [number, number][]): [number, number][] {
-  const minC = Math.min(...cells.map(([c]) => c))
-  const minR = Math.min(...cells.map(([, r]) => r))
-  return cells.map(([c, r]) => [c - minC, r - minR])
-}
-
 /**
- * Randomly reposition all movable blocks while preserving their shapes.
- * Uses randomised greedy placement with backtracking-by-retry (up to 500 attempts).
- * Falls back to the original layout if no valid arrangement is found.
+ * Shuffle by a bounded random walk of legal one-cell translations.
+ * Every move is reversible, so a solvable input remains solvable. This is not
+ * a uniform sampler and may return the starting layout (including when stuck).
  */
 export function shufflePuzzle(puzzle: PuzzleJSON): PuzzleJSON {
-  const { board, blocks } = puzzle
-  const { width, height } = board
+  const { width, height } = puzzle.board
+  const blocks = [...puzzle.blocks]
+  const occupied = new Map<string, number>()
+  blocks.forEach((block, index) => {
+    for (const [c, r] of block.cells) occupied.set(cellKey(c, r), index)
+  })
 
-  const movable = blocks.filter((b) => b.movable)
-  const nonMovable = blocks.filter((b) => !b.movable)
-
-  if (movable.length < 2) return puzzle
-
-  const fixedCells = new Set<string>()
-  for (const b of nonMovable) {
-    for (const [c, r] of b.cells) fixedCells.add(cellKey(c, r))
-  }
-
-  for (let attempt = 0; attempt < 500; attempt++) {
-    const order = [...movable].sort(() => Math.random() - 0.5)
-    const occupied = new Set<string>(fixedCells)
-    const newBlocks: PuzzleBlock[] = []
-    let valid = true
-
-    for (const block of order) {
-      const shape = blockShape(block.cells)
-      const maxDC = Math.max(...shape.map(([c]) => c))
-      const maxDR = Math.max(...shape.map(([, r]) => r))
-
-      const anchors: [number, number][] = []
-      for (let r = 0; r + maxDR < height; r++) {
-        for (let c = 0; c + maxDC < width; c++) {
-          if (shape.every(([dc, dr]) => !occupied.has(cellKey(c + dc, r + dr)))) {
-            anchors.push([c, r])
-          }
+  const directions: [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1]]
+  // Vary the walk length to avoid restricting sliding-tile boards to one parity.
+  const steps = Math.max(100, blocks.length * 20) + Math.floor(Math.random() * 100)
+  let changed = false
+  for (let step = 0; step < steps; step++) {
+    const moves: { index: number; dc: number; dr: number }[] = []
+    blocks.forEach((block, index) => {
+      if (!block.movable || block.cells.length === 0) return
+      for (const [dc, dr] of directions) {
+        if (block.movement === 'horizontal' && dr !== 0) continue
+        if (block.movement === 'vertical' && dc !== 0) continue
+        if (block.cells.every(([c, r]) => {
+          const col = c + dc
+          const row = r + dr
+          const owner = occupied.get(cellKey(col, row))
+          return col >= 0 && col < width && row >= 0 && row < height
+            && (owner === undefined || owner === index)
+        })) {
+          moves.push({ index, dc, dr })
         }
       }
+    })
+    if (moves.length === 0) break
 
-      if (anchors.length === 0) { valid = false; break }
-
-      const [ac, ar] = anchors[Math.floor(Math.random() * anchors.length)]
-      const newCells: [number, number][] = shape.map(([dc, dr]) => [ac + dc, ar + dr])
-      newCells.forEach(([c, r]) => occupied.add(cellKey(c, r)))
-      newBlocks.push({ ...block, cells: newCells })
-    }
-
-    if (valid && newBlocks.length === movable.length) {
-      return { ...puzzle, blocks: [...nonMovable, ...newBlocks] }
-    }
+    const { index, dc, dr } = moves[Math.floor(Math.random() * moves.length)]
+    const block = blocks[index]
+    for (const [c, r] of block.cells) occupied.delete(cellKey(c, r))
+    const cells: [number, number][] = block.cells.map(([c, r]) => [c + dc, r + dr])
+    for (const [c, r] of cells) occupied.set(cellKey(c, r), index)
+    blocks[index] = { ...block, cells }
+    changed = true
   }
 
-  return puzzle
+  return changed ? { ...puzzle, blocks } : puzzle
 }

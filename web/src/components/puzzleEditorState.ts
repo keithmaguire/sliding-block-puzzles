@@ -17,7 +17,7 @@ import {
 import { CUSTOM_GROUP_ID, CUSTOM_GROUP_TITLE, normalizeCustomMetadata } from '../customPuzzles'
 
 type CellValue = string
-export type WinType = 'position' | 'adjacency' | 'description_only'
+export type WinType = 'position' | 'adjacency' | 'description_only' | 'any_of'
 
 export interface BlockConfig {
   id: string
@@ -41,6 +41,15 @@ export interface VisualState {
   winGrid: CellValue[][]
   blocks: BlockConfig[]
   winType: WinType
+  // Keep imported selectors verbatim: the grid is only a preview of their meaning.
+  importedWin?: {
+    condition: WinCondition
+    gridSnapshot: string
+    // Paths identify selectors even in nested any_of alternatives.
+    targetBlockIds: Record<string, string>
+  }
+  importedBlockSnapshots?: Record<string, string>
+  targetMatches?: Record<string, PhysicalMatch>
   activeTool: string | null
   activePhase: 'start' | 'win'
   selectedBlockId: string | null
@@ -145,8 +154,39 @@ export function visualStateToPuzzleJSON(state: VisualState): PuzzleJSON {
     })
   }
 
+  const blockUnchanged = (id: string) => {
+    const block = blocks.find((candidate) => candidate.id === id)
+    return !!block && (blockCells[id]?.length ?? 0) > 0 &&
+      state.importedBlockSnapshots?.[id] === blockSnapshot(block, blockCells[id])
+  }
+  const currentMatch = (id: string, original?: PhysicalMatch): PhysicalMatch => {
+    if (original && blockUnchanged(id)) return original
+    const match = buildWinMatchForBlock(id, blockCells, blocks)
+    return original?.shape && blockCells[id]?.length
+      ? { ...match, shape: normalizeShapeCells(blockCells[id]) }
+      : match
+  }
+  const refreshImported = (condition: WinCondition, path = ''): WinCondition => {
+    if (condition.type === 'any_of') {
+      return { ...condition, conditions: condition.conditions.map((child, index) => refreshImported(child, `${path}/${index}`)) }
+    }
+    if (condition.type === 'description_only') return condition
+    return {
+      ...condition,
+      positions: condition.positions.map((position, index) => {
+        const id = state.importedWin?.targetBlockIds[`${path}/${index}`]
+        return id ? { ...position, match: currentMatch(id, position.match) } : position
+      }),
+    }
+  }
+
   let win_condition: WinCondition
-  if (winType === 'description_only') {
+  if (state.importedWin && winType === state.importedWin.condition.type &&
+      (winType === 'any_of' || JSON.stringify(winGrid) === state.importedWin.gridSnapshot)) {
+    win_condition = refreshImported(state.importedWin.condition)
+  } else if (winType === 'any_of') {
+    throw new Error('Any-of win conditions cannot be authored visually')
+  } else if (winType === 'description_only') {
     win_condition = { type: 'description_only' }
   } else {
     const positions: PositionTarget[] = []
@@ -163,7 +203,7 @@ export function visualStateToPuzzleJSON(state: VisualState): PuzzleJSON {
             }
           }
           positions.push({
-            match: buildWinMatchForBlock(v, blockCells, blocks),
+            match: currentMatch(v, state.targetMatches?.[v]),
             col: Math.min(...targetCells.map(([cc]) => cc)),
             row: Math.min(...targetCells.map(([, rr]) => rr)),
           })
@@ -247,8 +287,11 @@ export function puzzleJSONToVisualState(puzzle: PlayablePuzzle): Partial<VisualS
   const wc = puzzle.win_condition
   let winType: WinType = 'position'
   const usedSlotIds = new Set<string>()
+  const targetMatches: Record<string, PhysicalMatch> = {}
 
-  if (wc.type === 'adjacency') {
+  if (wc.type === 'any_of') {
+    winType = 'any_of'
+  } else if (wc.type === 'adjacency') {
     winType = 'adjacency'
     for (const pos of wc.positions) {
       const slotId = pickTargetSlotId(puzzle, blocks, pos.match, usedSlotIds)
@@ -256,6 +299,7 @@ export function puzzleJSONToVisualState(puzzle: PlayablePuzzle): Partial<VisualS
       if (!origBlk) continue
       const vid2 = mapOriginalBlockIdToVisualId(puzzle, startGrid, blocks, slotId)
       usedSlotIds.add(slotId)
+      targetMatches[vid2] = pos.match
       const minCol = Math.min(...origBlk.cells.map(([c]) => c))
       const minRow = Math.min(...origBlk.cells.map(([, r]) => r))
       for (const [col, row] of origBlk.cells) {
@@ -273,6 +317,7 @@ export function puzzleJSONToVisualState(puzzle: PlayablePuzzle): Partial<VisualS
       if (!origBlk) continue
       const vid2 = mapOriginalBlockIdToVisualId(puzzle, startGrid, blocks, slotId)
       usedSlotIds.add(slotId)
+      targetMatches[vid2] = pos.match
 
       const minCol = Math.min(...origBlk.cells.map(([c]) => c))
       const minRow = Math.min(...origBlk.cells.map(([, r]) => r))
@@ -299,6 +344,12 @@ export function puzzleJSONToVisualState(puzzle: PlayablePuzzle): Partial<VisualS
     winGrid,
     blocks,
     winType,
+    importedWin: { condition: wc, gridSnapshot: JSON.stringify(winGrid), targetBlockIds: importedTargetBlockIds(puzzle, blocks) },
+    importedBlockSnapshots: Object.fromEntries(blocks.map((block) => [
+      block.id,
+      blockSnapshot(block, cellsForBlockInGrid(startGrid, block.id).map(({ col, row }) => [col, row])),
+    ])),
+    targetMatches,
     activeTool: firstBlock || 'erase',
     activePhase: 'start',
     selectedBlockId: null,
@@ -329,6 +380,31 @@ function buildAppearance(block: BlockConfig): PuzzleBlock['appearance'] {
         color: block.color,
       }
   }
+}
+
+function blockSnapshot(block: BlockConfig, cells: [number, number][]): string {
+  return JSON.stringify({
+    appearance: canonicalizeAppearance(buildAppearance(block)),
+    shape: normalizeShapeCells(cells),
+  })
+}
+
+function importedTargetBlockIds(puzzle: PuzzleJSON, blocks: BlockConfig[]): Record<string, string> {
+  const ids: Record<string, string> = {}
+  function visit(condition: WinCondition, path = '') {
+    if (condition.type === 'any_of') {
+      condition.conditions.forEach((child, index) => visit(child, `${path}/${index}`))
+    } else if (condition.type !== 'description_only') {
+      const used = new Set<string>()
+      condition.positions.forEach((position, index) => {
+        const id = pickTargetSlotId(puzzle, blocks, position.match, used)
+        used.add(id)
+        ids[`${path}/${index}`] = id
+      })
+    }
+  }
+  visit(puzzle.win_condition)
+  return ids
 }
 
 function findBlockConfig(blocks: BlockConfig[], id: string): BlockConfig | undefined {
@@ -421,6 +497,15 @@ export function removeBlockFromVisualState(state: VisualState, id: string): Visu
     activeTool: nextTool,
     selectedBlockId: null,
     removableBlocks: state.removableBlocks.filter((rid) => rid !== id),
+    targetMatches: Object.fromEntries(Object.entries(state.targetMatches ?? {}).filter(([blockId]) => blockId !== id)),
+    importedBlockSnapshots: Object.fromEntries(Object.entries(state.importedBlockSnapshots ?? {}).filter(([blockId]) => blockId !== id)),
+    // The visual grid now owns ordinary goals. Keep any_of alternatives, but
+    // detach deleted IDs so a newly created block cannot inherit their selectors.
+    importedWin: state.importedWin?.condition.type === 'any_of'
+      ? { ...state.importedWin, targetBlockIds: Object.fromEntries(Object.entries(state.importedWin.targetBlockIds).filter(([, blockId]) => blockId !== id)) }
+      : state.importedWin && Object.values(state.importedWin.targetBlockIds).includes(id)
+        ? undefined
+        : state.importedWin,
   }
 }
 

@@ -17,11 +17,15 @@ import {
   getCustomPuzzleRecords,
   removeCustomPuzzle,
   saveCustomPuzzleRecord,
+  saveAuthoredCustomPuzzleRecord,
+  updateCustomPuzzleMetadata,
   getHiddenPuzzleIds,
   hidePuzzle,
   restoreHiddenPuzzle,
 } from './customPuzzles'
 import { clearLocalMemory } from './localMemory'
+import { makeInitialVisualState } from './components/puzzleCreatorState'
+import { visualStateToPuzzleJSON, visualStateToPuzzleMetadata } from './components/puzzleEditorState'
 
 function makePuzzle(id: string): PuzzleJSON {
   return {
@@ -33,6 +37,25 @@ function makePuzzle(id: string): PuzzleJSON {
 }
 
 describe('customPuzzles', () => {
+  it('retains a metadata-edited group on the real storage -> editor -> save path', () => {
+    const puzzle = makePuzzle('grouped')
+    const metadata = { title: 'Original', source: 'Tests', difficulty: 2, group_id: 'custom-local', group_title: 'Custom' }
+    saveCustomPuzzleRecord({ puzzle, metadata })
+    updateCustomPuzzleMetadata(puzzle.id, { ...metadata, group_id: 'favorites', group_title: 'Favorites' })
+    const state = makeInitialVisualState(buildPuzzleWithMetadata(getCustomPuzzleRecords()[0]))
+    state.title = 'Authored title'
+    saveAuthoredCustomPuzzleRecord({ puzzle: visualStateToPuzzleJSON(state), metadata: visualStateToPuzzleMetadata(state) })
+    expect(getCustomPuzzleRecords()[0].metadata).toEqual({
+      ...metadata, title: 'Authored title', group_id: 'favorites', group_title: 'Favorites',
+    })
+  })
+
+  it('assigns the default group for newly authored puzzles', () => {
+    const state = makeInitialVisualState()
+    saveAuthoredCustomPuzzleRecord({ puzzle: visualStateToPuzzleJSON(state), metadata: visualStateToPuzzleMetadata(state) })
+    expect(getCustomPuzzleRecords()[0].metadata.group_id).toBe('custom-local')
+  })
+
   describe('getCustomPuzzleRecords', () => {
     it('returns empty array when storage is empty', () => {
       expect(getCustomPuzzleRecords()).toEqual([])

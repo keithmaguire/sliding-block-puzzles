@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { normalizePuzzleJSONInput } from '../puzzleTypes'
 import type { PlayablePuzzle, PuzzleJSON } from '../puzzleTypes'
-import { saveCustomPuzzleRecord } from '../customPuzzles'
+import { saveAuthoredCustomPuzzleRecord } from '../customPuzzles'
 import { PuzzleEditorVisual } from './PuzzleEditorVisual'
 import { visualStateToPuzzleJSON, visualStateToPuzzleMetadata, type VisualState } from './puzzleEditorState'
 import {
@@ -47,7 +47,7 @@ export function PuzzleCreator({ onBack, onTryIt, initialPuzzle }: Props) {
   function handleAddToLibrary() {
     const gameplay = visualStateToPuzzleJSON(visualState)
     const metadata = visualStateToPuzzleMetadata(visualState)
-    saveCustomPuzzleRecord({ puzzle: gameplay, metadata })
+    saveAuthoredCustomPuzzleRecord({ puzzle: gameplay, metadata })
     showAddedMessage(`"${metadata.title}" added to library`)
   }
 
@@ -78,7 +78,7 @@ export function PuzzleCreator({ onBack, onTryIt, initialPuzzle }: Props) {
   }
 
   const puzzle = visualStateToPuzzleJSON(visualState)
-  const isDirty = JSON.stringify(puzzle) !== cleanSnapshot
+  const isDirty = snapshotAuthoringState(visualState) !== cleanSnapshot
 
   function handleBack() {
     onBack()

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { clearPuzzleSession, getPuzzleSession, savePuzzleSession, serializeWasmBlocks, sessionBlocksToWasm, shouldPersistPuzzleSession } from './puzzleSession'
+import { clearPuzzleSession, getPuzzleSession, puzzleDefinitionKey, savePuzzleSession, serializeWasmBlocks, sessionBlocksToWasm, shouldPersistPuzzleSession } from './puzzleSession'
 import type { PlayablePuzzle } from './puzzleTypes'
 import { makeStorage } from './testStorage'
 
@@ -24,13 +24,15 @@ describe('puzzleSession', () => {
 
   it('saves and reloads a puzzle session by puzzle id', () => {
     savePuzzleSession('demo', {
+      definitionKey: puzzleDefinitionKey(basePuzzle),
       puzzle: basePuzzle,
       blocks: { A: [[1, 0]], B: [[1, 0]] },
       moveCount: 3,
       shuffleAvailable: false,
     })
 
-    expect(getPuzzleSession('demo')).toEqual({
+    expect(getPuzzleSession('demo', basePuzzle)).toEqual({
+      definitionKey: puzzleDefinitionKey(basePuzzle),
       puzzle: basePuzzle,
       blocks: { A: [[1, 0]], B: [[1, 0]] },
       moveCount: 3,
@@ -40,6 +42,7 @@ describe('puzzleSession', () => {
 
   it('clears a saved session', () => {
     savePuzzleSession('demo', {
+      definitionKey: puzzleDefinitionKey(basePuzzle),
       puzzle: basePuzzle,
       blocks: { A: [[1, 0]], B: [[1, 0]] },
       moveCount: 3,

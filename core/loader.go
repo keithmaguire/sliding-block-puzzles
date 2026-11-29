@@ -26,12 +26,28 @@ type boardJSON struct {
 	Height int `json:"height"`
 }
 
+// coordinatePair rejects encoding/json's permissive fixed-array decoding,
+// which otherwise pads short tuples, truncates long ones, and accepts null.
+type coordinatePair [2]int
+
+func (p *coordinatePair) UnmarshalJSON(data []byte) error {
+	var values []*int
+	if err := json.Unmarshal(data, &values); err != nil {
+		return fmt.Errorf("coordinate must contain exactly two integers: %w", err)
+	}
+	if len(values) != 2 || values[0] == nil || values[1] == nil {
+		return fmt.Errorf("coordinate must contain exactly two non-null integers")
+	}
+	*p = coordinatePair{*values[0], *values[1]}
+	return nil
+}
+
 type blockJSON struct {
-	ID         string          `json:"id"`
-	Cells      [][2]int        `json:"cells"`
-	Movable    bool            `json:"movable"`
-	Movement   string          `json:"movement"`
-	Appearance *appearanceJSON `json:"appearance"`
+	ID         string           `json:"id"`
+	Cells      []coordinatePair `json:"cells"`
+	Movable    bool             `json:"movable"`
+	Movement   string           `json:"movement"`
+	Appearance *appearanceJSON  `json:"appearance"`
 }
 
 type appearanceJSON struct {
@@ -51,8 +67,8 @@ type winPositionJSON struct {
 	Type      string `json:"type"`
 	Positions []struct {
 		Match json.RawMessage `json:"match"`
-		Col   int             `json:"col"`
-		Row   int             `json:"row"`
+		Col   *int            `json:"col"`
+		Row   *int            `json:"row"`
 	} `json:"positions"`
 }
 
@@ -61,8 +77,8 @@ type winAdjacencyJSON struct {
 	Type      string `json:"type"`
 	Positions []struct {
 		Match json.RawMessage `json:"match"`
-		Col   int             `json:"col"`
-		Row   int             `json:"row"`
+		Col   *int            `json:"col"`
+		Row   *int            `json:"row"`
 	} `json:"positions"`
 }
 
@@ -267,7 +283,10 @@ func parseWinCondition(raw json.RawMessage, allowAnyOf bool) (WinCondition, erro
 			if err != nil {
 				return nil, fmt.Errorf("position positions[%d] match: %w", i, err)
 			}
-			targets[i] = PositionTarget{Match: match, Col: p.Col, Row: p.Row}
+			if p.Col == nil || p.Row == nil {
+				return nil, fmt.Errorf("position positions[%d] requires non-null col and row", i)
+			}
+			targets[i] = PositionTarget{Match: match, Col: *p.Col, Row: *p.Row}
 		}
 		return &PositionCondition{Positions: targets}, nil
 
@@ -285,7 +304,10 @@ func parseWinCondition(raw json.RawMessage, allowAnyOf bool) (WinCondition, erro
 			if err != nil {
 				return nil, fmt.Errorf("adjacency positions[%d] match: %w", i, err)
 			}
-			targets[i] = PositionTarget{Match: match, Col: p.Col, Row: p.Row}
+			if p.Col == nil || p.Row == nil {
+				return nil, fmt.Errorf("adjacency positions[%d] requires non-null col and row", i)
+			}
+			targets[i] = PositionTarget{Match: match, Col: *p.Col, Row: *p.Row}
 		}
 		return &AdjacencyCondition{Positions: targets}, nil
 
@@ -329,7 +351,7 @@ func parsePhysicalMatch(raw json.RawMessage) (PhysicalMatch, error) {
 	}
 	var payload struct {
 		Appearance *appearanceCriteriaJSON `json:"appearance"`
-		Shape      [][2]int                `json:"shape"`
+		Shape      []coordinatePair        `json:"shape"`
 	}
 	if err := strictUnmarshal(raw, &payload); err != nil {
 		return PhysicalMatch{}, fmt.Errorf("match must be a JSON object: %w", err)

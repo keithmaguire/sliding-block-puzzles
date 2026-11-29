@@ -20,6 +20,7 @@ import {
   type WinType,
 } from './puzzleEditorState'
 import { DIFFICULTY_OPTIONS } from '../puzzleConstants'
+import { reconcileAuthoringAssociations } from './puzzleCreatorState'
 
 // ── Main component ────────────────────────────────────────────────────────────
 
@@ -36,7 +37,7 @@ export function PuzzleEditorVisual({ state, onChange, onUndo, canUndo = false }:
   const displayedWinGrid = state.winGrid
 
   const set = useCallback(
-    (patch: Partial<VisualState>) => onChange({ ...state, ...patch }),
+    (patch: Partial<VisualState>) => onChange(reconcileAuthoringAssociations(state, { ...state, ...patch })),
     [state, onChange],
   )
 
@@ -51,7 +52,7 @@ export function PuzzleEditorVisual({ state, onChange, onUndo, canUndo = false }:
       else newGrid[row][col] = state.activeTool // blockId
       set({ startGrid: newGrid })
     } else {
-      if (state.winType === 'description_only') return
+      if (state.winType === 'description_only' || state.winType === 'any_of') return
       const newGrid = state.winGrid.map((r) => [...r])
       if (state.activeTool === 'erase') {
         newGrid[row][col] = '?'
@@ -91,15 +92,15 @@ export function PuzzleEditorVisual({ state, onChange, onUndo, canUndo = false }:
   }
 
   function handleCellMouseDown(row: number, col: number) {
+    if (state.activePhase === 'win' && state.winType === 'any_of') return
     painting.current = true
-    if (state.activePhase === 'win' && state.winType !== 'description_only') {
+    if (state.activePhase === 'win' && state.winType !== 'description_only' && state.activeTool !== 'erase') {
       const existing = state.winGrid[row][col]
       if (existing !== '' && existing !== '?') {
         draggingWinBlock.current = existing
-        set({ activeTool: existing, selectedBlockId: existing })
         const newGrid = state.winGrid.map((r) => [...r])
         placeWinBlock(newGrid, row, col, existing, state)
-        set({ winGrid: newGrid })
+        set({ activeTool: existing, selectedBlockId: existing, winGrid: newGrid })
         return
       }
       if (state.activeTool && state.activeTool !== 'erase') {
@@ -275,7 +276,7 @@ export function PuzzleEditorVisual({ state, onChange, onUndo, canUndo = false }:
         <PhaseBtn active={state.activePhase === 'win'} onClick={() => set({ activePhase: 'win' })}>
           Win Grid
         </PhaseBtn>
-        {state.activePhase === 'win' && (
+        {state.activePhase === 'win' && state.winType !== 'any_of' && (
           <>
             <button onClick={copyStartToWin} style={copyStartBtnStyle} title="Copy start grid layout to win grid">
               ← Copy start
@@ -596,10 +597,15 @@ export function PuzzleEditorVisual({ state, onChange, onUndo, canUndo = false }:
             onChange={(e) => set({ winType: e.target.value as WinType })}
             style={selectStyle}
           >
+            {state.winType === 'any_of' && <option value="any_of">Any of (preserved)</option>}
             <option value="position">Position</option>
             <option value="adjacency">Adjacency</option>
             <option value="description_only">Description only</option>
           </select>
+
+          {state.winType === 'any_of' && (
+            <span>Any-of goals are preserved unchanged. Choose another Win type to replace this goal; visual goal editing is unavailable.</span>
+          )}
 
           {state.winType === 'position' && (
             <span style={{ color: 'var(--text-dim)', fontSize: '0.92rem' }}>

@@ -84,8 +84,15 @@ export function useGameControls(
   onStateChange: () => void,
   blocks: Record<string, WasmBlock>,
   movableIds: ReadonlySet<string>,
+  board: { width: number; height: number },
+  active = true,
 ): UseGameControlsReturn {
   const [selectedBlock, setSelectedBlock] = useState<string | null>(null)
+  const selectedBlockRef = useRef<string | null>(null)
+  const selectBlock = useCallback((id: string | null) => {
+    selectedBlockRef.current = id
+    setSelectedBlock(id)
+  }, [])
   const [shakenBlock, setShakenBlock] = useState<string | null>(null)
   const shakeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const drag = useRef<DragState | null>(null)
@@ -110,7 +117,7 @@ export function useGameControls(
 
   // ── Keyboard ──────────────────────────────────────────────────────────────
   useEffect(() => {
-    if (!api) return
+    if (!api || !active) return
 
     function handleKey(e: KeyboardEvent) {
       const dirMap: Record<string, Direction> = {
@@ -121,7 +128,7 @@ export function useGameControls(
       }
 
       if (e.key === 'Escape') {
-        setSelectedBlock(null)
+        selectBlock(null)
         return
       }
 
@@ -132,45 +139,45 @@ export function useGameControls(
 
       if (e.shiftKey) {
         // ── Shift+Arrow: navigate selection ──────────────────────────────────
-        setSelectedBlock((cur) => {
-          const b = blocksRef.current
-          const ids = movableIdsRef.current
+        const cur = selectedBlockRef.current
+        const b = blocksRef.current
+        const ids = movableIdsRef.current
 
-          let oCol: number, oRow: number
-          if (cur && b[cur]) {
-            const c = centroid(b[cur])
-            oCol = c.col
-            oRow = c.row
-          } else {
-            // Virtual origin at the opposite edge so all blocks qualify.
-            oCol = dir === 'right' ? -Infinity : dir === 'left' ? Infinity : 0
-            oRow = dir === 'down'  ? -Infinity : dir === 'up'   ? Infinity : 0
-          }
+        let oCol: number, oRow: number
+        if (cur && b[cur]) {
+          const c = centroid(b[cur])
+          oCol = c.col
+          oRow = c.row
+        } else {
+          // Finite origins beyond the opposite board edge. The board span
+          // keeps every cell inside the directional cone, even on tall/wide
+          // boards, without Infinity making every candidate distance equal.
+          const span = Math.max(board.width, board.height, 1)
+          oCol = dir === 'right' ? -span : dir === 'left' ? board.width - 1 + span : (board.width - 1) / 2
+          oRow = dir === 'down' ? -span : dir === 'up' ? board.height - 1 + span : (board.height - 1) / 2
+        }
 
-          const next = findNearest(dir, oCol, oRow, b, ids, cur)
-          return next ?? cur // keep current if no candidate found
-        })
+        const next = findNearest(dir, oCol, oRow, b, ids, cur)
+        selectBlock(next ?? cur) // keep current if no candidate found
         return
       }
 
       // ── Arrow (no Shift): move selected block ─────────────────────────────
-      setSelectedBlock((cur) => {
-        if (!cur) return cur
-        const r = api!.tryMove(cur, dir)
-        if (r.ok) {
-          appendDebugLog('keyboard.tryMove.ok', { blockId: cur, dir, moveCount: r.moveCount, won: r.won })
-          onStateChange()
-        } else {
-          appendDebugLog('keyboard.tryMove.err', { blockId: cur, dir, error: r.error })
-          triggerShake(cur)
-        }
-        return cur
-      })
+      const cur = selectedBlockRef.current
+      if (!cur) return
+      const r = api!.tryMove(cur, dir)
+      if (r.ok) {
+        appendDebugLog('keyboard.tryMove.ok', { blockId: cur, dir, moveCount: r.moveCount, won: r.won })
+        onStateChange()
+      } else {
+        appendDebugLog('keyboard.tryMove.err', { blockId: cur, dir, error: r.error })
+        triggerShake(cur)
+      }
     }
 
     window.addEventListener('keydown', handleKey)
     return () => window.removeEventListener('keydown', handleKey)
-  }, [api, onStateChange])
+  }, [api, onStateChange, active, board.width, board.height, selectBlock])
 
   // ── Drag (Pointer Events) ─────────────────────────────────────────────────
   const onPointerMove = useCallback(
@@ -259,7 +266,7 @@ export function useGameControls(
       if (!e.isPrimary || e.button !== 0) return
       drag.current = null
       e.currentTarget.setPointerCapture(e.pointerId)
-      setSelectedBlock(blockID)
+      selectBlock(blockID)
       // Compute the CSS scale of the SVG so drag thresholds are in screen px.
       const svg = e.currentTarget.ownerSVGElement
       const scale = svg && svg.viewBox.baseVal.width > 0
@@ -281,7 +288,7 @@ export function useGameControls(
         hasPointerCapture: e.currentTarget.hasPointerCapture?.(e.pointerId) ?? false,
       })
     },
-    [],
+    [selectBlock],
   )
 
   const onBlockPointerEnd = useCallback((e: React.PointerEvent<SVGGElement>) => {
@@ -302,10 +309,6 @@ export function useGameControls(
       appendDebugLog('block.lostpointercapture', { pointerId: e.pointerId })
       drag.current = null
     }
-  }, [])
-
-  const selectBlock = useCallback((id: string | null) => {
-    setSelectedBlock(id)
   }, [])
 
   return { selectedBlock, shakenBlock, selectBlock, onBlockPointerDown, onBlockPointerEnd, onBlockLostPointerCapture }

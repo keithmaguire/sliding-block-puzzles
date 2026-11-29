@@ -3,6 +3,9 @@ import type { PlayablePuzzle } from './puzzleTypes'
 import type { WasmBlock, WasmRestoreBlocks } from './wasm'
 
 export interface SavedPuzzleSession {
+  /** Definition identity, separate from the selected setup and current positions. */
+  definitionKey: string
+  /** Selected starting setup; never replace these cells with current positions. */
   puzzle: PlayablePuzzle
   blocks: Record<string, [number, number][]>
   moveCount: number
@@ -55,9 +58,24 @@ function hasSetupStateChanges(initialPuzzle: PlayablePuzzle, playPuzzle: Playabl
 const load = (): SessionStore => loadJsonFromStorage<SessionStore>(KEY, {})
 const save = (store: SessionStore) => saveJsonToStorage(KEY, store)
 
-export function getPuzzleSession(puzzleId: string): SavedPuzzleSession | null {
-  const session = load()[puzzleId]
-  return session ?? null
+// Stable across object-key ordering, conservative across all definition changes.
+export function puzzleDefinitionKey(puzzle: PlayablePuzzle): string {
+  return JSON.stringify(puzzle, (_key, value) => {
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))
+    }
+    return value
+  })
+}
+
+export function getPuzzleSession(puzzleId: string, definition?: PlayablePuzzle): SavedPuzzleSession | null {
+  const session = load()?.[puzzleId]
+  // Old snapshots conflated the initial setup with current positions and cannot be migrated safely.
+  if (!session || typeof session.definitionKey !== 'string' || !session.puzzle ||
+      session.puzzle.id !== puzzleId || (definition && session.definitionKey !== puzzleDefinitionKey(definition))) {
+    return null
+  }
+  return session
 }
 
 export function savePuzzleSession(puzzleId: string, session: SavedPuzzleSession): void {

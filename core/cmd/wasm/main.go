@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"math"
 	"syscall/js"
 
 	"github.com/keithmaguire/sliding-puzzle/core"
@@ -26,9 +27,9 @@ type wasmBlock struct {
 type wasmResponse struct {
 	OK        bool                 `json:"ok"`
 	Error     string               `json:"error,omitempty"`
-	Blocks    map[string]wasmBlock `json:"blocks,omitempty"`
-	MoveCount int                  `json:"moveCount,omitempty"`
-	Won       bool                 `json:"won,omitempty"`
+	Blocks    map[string]wasmBlock `json:"blocks"`
+	MoveCount int                  `json:"moveCount"`
+	Won       bool                 `json:"won"`
 }
 
 func responseOK(snap core.StateSnapshot) string {
@@ -50,7 +51,10 @@ func responseOK(snap core.StateSnapshot) string {
 }
 
 func responseErr(msg string) string {
-	b, _ := json.Marshal(wasmResponse{OK: false, Error: msg})
+	b, _ := json.Marshal(struct {
+		OK    bool   `json:"ok"`
+		Error string `json:"error"`
+	}{OK: false, Error: msg})
 	return string(b)
 }
 
@@ -70,7 +74,14 @@ func jsLoadPuzzle(_ js.Value, args []js.Value) any {
 }
 
 // restoreState(blocksJson, moveCount) => envelope JSON
-func jsRestoreState(_ js.Value, args []js.Value) any {
+func jsRestoreState(_ js.Value, args []js.Value) (result any) {
+	// syscall/js cannot classify every JavaScript type (for example BigInt).
+	// Reject those values without terminating the shared Go runtime.
+	defer func() {
+		if recover() != nil {
+			result = responseErr("invalid restoreState arguments")
+		}
+	}()
 	if gs == nil {
 		return responseErr("no puzzle loaded")
 	}
@@ -78,8 +89,23 @@ func jsRestoreState(_ js.Value, args []js.Value) any {
 		return responseErr("restoreState requires blocks JSON and move count")
 	}
 
+	if args[0].Type() != js.TypeString {
+		return responseErr("restoreState blocks payload must be a JSON string")
+	}
+	if args[1].Type() != js.TypeNumber {
+		return responseErr("restoreState move count must be a non-negative integer")
+	}
+	moveCount := args[1].Float()
+	// Require an exactly representable JS integer before converting to Go's
+	// wasm int. Value.Int panics for undefined/null and truncates fractions.
+	const maxSafeInteger = 1<<53 - 1
+	if math.IsNaN(moveCount) || math.IsInf(moveCount, 0) || moveCount < 0 ||
+		math.Trunc(moveCount) != moveCount || moveCount > maxSafeInteger {
+		return responseErr("restoreState move count must be a non-negative integer in range")
+	}
+
 	var payload map[string][]wasmCell
-	if err := json.Unmarshal([]byte(args[0].String()), &payload); err != nil {
+	if err := json.Unmarshal([]byte(args[0].String()), &payload); err != nil || payload == nil {
 		return responseErr("invalid restoreState blocks payload")
 	}
 
@@ -92,7 +118,7 @@ func jsRestoreState(_ js.Value, args []js.Value) any {
 		blocks[id] = restored
 	}
 
-	if err := gs.RestoreState(blocks, args[1].Int()); err != nil {
+	if err := gs.RestoreState(blocks, int(moveCount)); err != nil {
 		return responseErr(err.Error())
 	}
 	return responseOK(gs.GetState())

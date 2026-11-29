@@ -77,6 +77,8 @@ new binary automatically.
 
 ```bash
 make test       # Go unit and integration tests (core/)
+make test-wasm  # Real Go WASM runtime/session boundary regressions (requires Node)
+cd web && npm test && npm run lint
 ```
 
 ## Make targets
@@ -86,6 +88,7 @@ make test       # Go unit and integration tests (core/)
 | `make build` | Build the WASM binary, then bundle the React app → `web/dist/` |
 | `make wasm`  | Compile Go WASM binary and copy `wasm_exec.js` into `web/public/` |
 | `make test`  | Run Go tests |
+| `make test-wasm` | Run real Go WASM/JavaScript boundary regressions |
 | `make serve` | Serve `web/dist/` on `http://localhost:8080` via Python |
 | `make clean` | Remove compiled WASM binary and `web/dist/` |
 

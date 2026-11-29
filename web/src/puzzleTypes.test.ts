@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { getSupportedSetupOptions, groupIndexPuzzles, normalizePuzzleJSONInput } from './puzzleTypes'
 import type { PuzzleIndex, PuzzleJSON, SetupOptions } from './puzzleTypes'
+import { defaultVisualState, puzzleJSONToVisualState, visualStateToPuzzleJSON } from './components/puzzleEditorState'
 
 describe('SetupOptions typing', () => {
   it('allows current public fields', () => {
@@ -72,6 +73,78 @@ describe('normalizePuzzleJSONInput', () => {
 
   it('accepts canonical win_condition input unchanged', () => {
     expect(normalizePuzzleJSONInput(canonical)).toEqual(canonical)
+  })
+
+  const block = { id: 'A', movable: true, cells: [[0, 0]], appearance: { type: 'plain', color: '#f00' } }
+
+  it('keeps empty block lists for fresh authoring', () => {
+    const exported = visualStateToPuzzleJSON(defaultVisualState())
+    expect(normalizePuzzleJSONInput(JSON.parse(JSON.stringify(exported)))).toEqual(exported)
+    expect(exported.blocks).toEqual([])
+  })
+
+  it.each(['vertical', 'horizontal'] as const)('round-trips visually authored %s movement through JSON import', (movement) => {
+    const state = defaultVisualState()
+    state.startGrid[0][0] = 'A'
+    state.blocks = [{
+      id: 'A', movable: true, movement, appearanceType: 'plain', color: '#f00',
+      appearanceValue: '', textColor: 'white',
+    }]
+    const exported = visualStateToPuzzleJSON(state)
+    const imported = normalizePuzzleJSONInput(JSON.parse(JSON.stringify(exported)))
+    const restored = { ...defaultVisualState(), ...puzzleJSONToVisualState(imported) }
+    expect(restored.blocks[0].movement).toBe(movement)
+    expect(visualStateToPuzzleJSON(restored)).toEqual(exported)
+  })
+
+  it('accepts blocks without movement', () => {
+    expect(normalizePuzzleJSONInput({ ...canonical, blocks: [block] }).blocks[0]).not.toHaveProperty('movement')
+  })
+
+  it.each(['', 'diagonal', 'Vertical', null, false, 1, {}, []].map((movement) => ({ movement })))('rejects invalid movement $movement', ({ movement }) => {
+    expect(() => normalizePuzzleJSONInput({ ...canonical, blocks: [{ ...block, movement }] }))
+      .toThrow(/movement must be vertical or horizontal/)
+  })
+
+  it.each([undefined, null, '3', 0, 1, -1, 2.5, NaN, Infinity])('rejects invalid board dimensions %j on either axis', (dimension) => {
+    for (const board of [{ width: dimension, height: 2 }, { width: 3, height: dimension }]) {
+      expect(() => normalizePuzzleJSONInput({ ...canonical, board })).toThrow(/board width and height/)
+    }
+  })
+
+  it.each([undefined, null, {}, [], [[0]], [[0, 0, 1]], [null], ['00'], [[null, 0]], [['0', 0]], [[0.5, 0]], [[0, 0.5]], [[NaN, 0]], [[0, Infinity]]].map((cells) => ({ cells })))('rejects malformed or empty block cells $cells', ({ cells }) => {
+    expect(() => normalizePuzzleJSONInput({ ...canonical, blocks: [{ ...block, cells }] })).toThrow(/block cells/)
+  })
+
+  it.each([[[-1, 0]], [[0, -1]], [[3, 0]], [[0, 2]]].map((cells) => ({ cells })))('rejects cells outside the board $cells', ({ cells }) => {
+    expect(() => normalizePuzzleJSONInput({ ...canonical, blocks: [{ ...block, cells }] })).toThrow(/outside board bounds/)
+  })
+
+  it('accepts cells at all board edges and irregular shapes without rewriting geometry', () => {
+    const blocks = [
+      { ...block, cells: [[0, 0], [2, 0], [0, 1]] },
+      { ...block, id: 'B', cells: [[2, 1]] },
+    ]
+    expect(normalizePuzzleJSONInput({ ...canonical, blocks }).blocks).toEqual(blocks)
+  })
+
+  it('rejects duplicate cells within a block', () => {
+    expect(() => normalizePuzzleJSONInput({ ...canonical, blocks: [{ ...block, cells: [[0, 0], [0, 0]] }] }))
+      .toThrow(/duplicate or overlapping block cell/)
+  })
+
+  it('rejects overlapping cells across blocks', () => {
+    expect(() => normalizePuzzleJSONInput({ ...canonical, blocks: [block, { ...block, id: 'B' }] }))
+      .toThrow(/duplicate or overlapping block cell/)
+  })
+
+  it('rejects duplicate ids even when cells do not overlap', () => {
+    expect(() => normalizePuzzleJSONInput({ ...canonical, blocks: [block, { ...block, cells: [[1, 0]] }] }))
+      .toThrow(/duplicate block id/)
+  })
+
+  it.each([undefined, null, '', ' ', 1])('rejects invalid block id %j', (id) => {
+    expect(() => normalizePuzzleJSONInput({ ...canonical, blocks: [{ ...block, id }] })).toThrow(/block id/)
   })
 
   it('rejects superseded puzzle-file metadata fields', () => {
