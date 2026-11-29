@@ -1,280 +1,208 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { isValidElement, type ReactNode } from 'react'
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createElement as h, StrictMode, useEffect, useState } from 'react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { PuzzleCreator } from './PuzzleCreator'
 import { PuzzleEditorVisual } from './PuzzleEditorVisual'
 import { makeInitialVisualState } from './puzzleCreatorState'
 import { visualStateToPuzzleJSON, type VisualState } from './puzzleEditorState'
 import type { PuzzleJSON } from '../puzzleTypes'
 
-// No DOM package is installed. Run the real component event handlers with a
-// minimal hook driver; this does not claim mounted/DOM interaction coverage.
-const hooks = vi.hoisted(() => ({ slots: [] as unknown[], cursor: 0 }))
-vi.mock('react', async (importOriginal) => ({
-  ...await importOriginal<typeof import('react')>(),
-  useState: <T,>(initial: T | (() => T)) => {
-    const index = hooks.cursor++
-    if (!(index in hooks.slots)) hooks.slots[index] = typeof initial === 'function' ? (initial as () => T)() : initial
-    return [hooks.slots[index], (next: T | ((old: T) => T)) => {
-      hooks.slots[index] = typeof next === 'function' ? (next as (old: T) => T)(hooks.slots[index] as T) : next
-    }]
-  },
-  useRef: <T,>(current: T) => ({ current }),
-  useEffect: () => {},
-  useCallback: <T,>(callback: T) => callback,
-}))
-
-type Props = Record<string, unknown>
-function elements(node: ReactNode): Props[] {
-  if (Array.isArray(node)) return node.flatMap(elements)
-  if (!isValidElement<Props>(node)) return []
-  return [node.props, ...elements(node.props.children as ReactNode)]
+afterEach(() => { cleanup(); vi.restoreAllMocks() })
+const base: PuzzleJSON = {
+  id: 'draft', board: { width: 3, height: 2 },
+  blocks: [{ id: 'A', movable: true, cells: [[0, 0]], appearance: { type: 'plain', color: '#ff0000' } }],
+  win_condition: { type: 'position', positions: [{ match: { appearance: { color: '#ff0000' }, shape: [[0, 0]] }, col: 1, row: 0 }] },
 }
-function click(tree: ReactNode, label: string) {
-  const button = elements(tree).find((props) => props.children === label && typeof props.onClick === 'function')
-  expect(button, label).toBeDefined()
-  ;(button!.onClick as () => void)()
+function creator(initialPuzzle?: PuzzleJSON) {
+  const onTryIt = vi.fn()
+  const view = render(h(StrictMode, null, h(PuzzleCreator, { initialPuzzle, onBack: vi.fn(), onTryIt })))
+  return { ...view, onTryIt }
+}
+function click(name: string) { fireEvent.click(screen.getByRole('button', { name: name === 'A' ? '■ A' : name === 'Win Grid' ? /Win Grid/ : name })) }
+function title(value: string) { fireEvent.change(screen.getByPlaceholderText('Puzzle title'), { target: { value } }) }
+// The visual grid has no roles/labels; use its public DOM cursor styling.
+function gridCells(container: HTMLElement) {
+  return Array.from(container.querySelectorAll<HTMLElement>('div')).filter(el => el.style.cursor === 'crosshair')
+}
+function editor(initial: VisualState) {
+  let current = initial
+  function Harness() {
+    const [state, setState] = useState(initial)
+    useEffect(() => { current = state }, [state])
+    return h(PuzzleEditorVisual, { state, onChange: setState })
+  }
+  const view = render(h(StrictMode, null, h(Harness)))
+  return { ...view, state: () => current }
+}
+function blue(container: HTMLElement) {
+  const button = Array.from(container.querySelectorAll('button')).find(el => el.style.backgroundColor === 'rgb(0, 0, 255)')!
+  expect(button).toBeDefined()
+  fireEvent.click(button)
+}
+async function importText(container: HTMLElement, text: string, size = text.length) {
+  const read = vi.fn(async () => text)
+  fireEvent.change(container.querySelector('input[type=file]')!, { target: { files: [{ size, text: read }] } })
+  return read
 }
 
-beforeEach(() => {
-  hooks.slots = []
-  hooks.cursor = 0
-  vi.unstubAllGlobals()
-})
-
-describe('authoring component handlers', () => {
-  it('does not confirm clean import/clear, but confirms metadata and gameplay changes', () => {
-    const confirm = vi.fn(() => false)
-    vi.stubGlobal('window', { confirm })
-    function render() {
-      hooks.cursor = 0
-      return PuzzleCreator({ onBack: vi.fn(), onTryIt: vi.fn() })
-    }
-    let tree = render()
-    click(tree, 'Import JSON')
-    click(tree, 'Clear Puzzle')
+describe('StrictMode authoring interactions', () => {
+  it('confirms only dirty metadata/gameplay and resets cleanliness on clear', () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    creator()
+    click('Import JSON'); click('Clear Puzzle')
     expect(confirm).not.toHaveBeenCalled()
-    hooks.slots[0] = { ...(hooks.slots[0] as VisualState), title: 'Dirty metadata' }
-    tree = render()
-    click(tree, 'Clear Puzzle')
+    title('Dirty metadata'); click('Clear Puzzle')
     expect(confirm).toHaveBeenCalledTimes(1)
-    expect((hooks.slots[0] as VisualState).title).toBe('Dirty metadata')
+    expect((screen.getByPlaceholderText('Puzzle title') as HTMLInputElement).value).toBe('Dirty metadata')
     confirm.mockReturnValue(true)
-    click(tree, 'Clear Puzzle')
-    tree = render()
-    click(tree, 'Clear Puzzle')
+    click('Clear Puzzle'); click('Clear Puzzle')
     expect(confirm).toHaveBeenCalledTimes(2)
-    hooks.slots[0] = { ...(hooks.slots[0] as VisualState), minMoves: '5' }
-    click(render(), 'Import JSON')
+    fireEvent.change(screen.getByPlaceholderText('Optional'), { target: { value: '5' } })
+    click('Import JSON')
     expect(confirm).toHaveBeenCalledTimes(3)
   })
 
-  it('rejects an invalid imported board without replacing the current draft', async () => {
-    const initialPuzzle: PuzzleJSON = {
-      id: 'keep-draft', board: { width: 3, height: 2 },
-      blocks: [{ id: 'A', movable: true, cells: [[0, 0]], appearance: { type: 'plain', color: 'red' } }],
-      win_condition: { type: 'description_only' },
+  it('records each edit once and supports exactly three undo steps', () => {
+    creator()
+    for (const value of ['one', 'two', 'three', 'four']) title(value)
+    for (const value of ['three', 'two', 'one']) {
+      click('Undo')
+      expect((screen.getByPlaceholderText('Puzzle title') as HTMLInputElement).value).toBe(value)
     }
-    const tree = PuzzleCreator({ initialPuzzle, onBack: vi.fn(), onTryIt: vi.fn() })
-    const before = hooks.slots[0]
-    const input = elements(tree).find((props) => props.type === 'file')!
-    const invalid = { ...initialPuzzle, blocks: [{ ...initialPuzzle.blocks[0], cells: [[3, 0]] }] }
-    ;(input.onChange as (event: unknown) => void)({ target: {
-      files: [{ size: JSON.stringify(invalid).length, text: async () => JSON.stringify(invalid) }], value: 'bad.json',
-    } })
-    await vi.waitFor(() => expect(hooks.slots[4]).toMatch(/bounds/i))
-    expect(hooks.slots[0]).toBe(before)
+    expect((screen.getByRole('button', { name: 'Undo' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
-  it.each(['file-size', 'board', 'text-size'] as const)('preserves draft, undo and clean snapshot on oversized %s import', async (kind) => {
-    const tree = PuzzleCreator({ onBack: vi.fn(), onTryIt: vi.fn() })
-    const draft = { ...(hooks.slots[0] as VisualState), title: 'Unsaved draft' }
-    hooks.slots[0] = draft
-    hooks.slots[1] = [draft]
-    const history = hooks.slots[1]
-    const clean = hooks.slots[2]
-    const text = vi.fn(async () => kind === 'text-size' ? ' '.repeat(1024 * 1024 + 1) : JSON.stringify({
-      id: 'huge', board: { width: 1000000, height: 1000000 }, blocks: [], win_condition: { type: 'description_only' },
-    }))
-    const input = elements(tree).find((props) => props.type === 'file')!
-    ;(input.onChange as (event: unknown) => void)({ target: {
-      files: [{ size: kind === 'file-size' ? 1024 * 1024 + 1 : 200, text }], value: 'huge.json',
-    } })
-    await vi.waitFor(() => expect(hooks.slots[4]).toMatch(kind === 'board' ? /2 to 12/ : /1 MiB/))
-    expect(text).toHaveBeenCalledTimes(kind === 'file-size' ? 0 : 1)
-    expect(hooks.slots[0]).toBe(draft)
-    expect(hooks.slots[1]).toBe(history)
-    expect(hooks.slots[2]).toBe(clean)
-  })
-
-  it('defends the editor color sinks even for directly supplied unsafe state', () => {
-    const state = makeInitialVisualState()
-    state.startGrid[0][0] = 'A'
-    state.activeTool = 'A'
-    state.blocks = [{ id: 'A', color: 'url(https://invalid.example/probe)', appearanceType: 'plain', movable: true, appearanceValue: '', textColor: 'white' }]
-    const tree = PuzzleEditorVisual({ state, onChange: vi.fn() })
-    const styles = elements(tree).map((props) => props.style).filter(Boolean)
-    expect(JSON.stringify(styles)).not.toContain('invalid.example')
-    expect(styles).toContainEqual(expect.objectContaining({ backgroundColor: '#808080' }))
-  })
-
-  it('erases occupied win cells on mouse down and drag without selecting the block', () => {
-    const state = makeInitialVisualState()
-    state.activePhase = 'win'
-    state.activeTool = 'erase'
-    state.winGrid[0][0] = 'A'
-    state.winGrid[0][1] = 'A'
-    const onChange = vi.fn()
-    const tree = PuzzleEditorVisual({ state, onChange })
-    const cells = elements(tree).filter((props) => typeof props.onMouseDown === 'function')
-    ;(cells[0].onMouseDown as () => void)()
-    const next = onChange.mock.lastCall![0] as VisualState
-    expect(next.activeTool).toBe('erase')
-    expect(next.selectedBlockId).toBeNull()
-    expect(next.winGrid[0][0]).toBe('?')
-    expect(next.winGrid[0][1]).toBe('A')
-    ;(cells[1].onMouseEnter as (event: { buttons: number }) => void)({ buttons: 1 })
-    expect((onChange.mock.lastCall![0] as VisualState).winGrid[0][1]).toBe('?')
-    expect(cells).toHaveLength(state.width * state.height)
-  })
-
-  it('exports the edited blue target through real color and target-move handlers', () => {
-    let state = makeInitialVisualState({
-      id: 'color-edit', board: { width: 3, height: 2 },
-      blocks: [{ id: 'A', movable: true, cells: [[0, 0]], appearance: { type: 'plain', color: '#ff0000' } }],
-      win_condition: { type: 'position', positions: [{ match: { appearance: { color: '#ff0000' } }, col: 1, row: 0 }] },
+  it.each(['invalid-json', 'bounds', 'file-size', 'board', 'text-size', 'conversion'] as const)('preserves dirty draft and undo on failed %s import', async kind => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const { container } = creator(base)
+    title('Unsaved draft')
+    const text = kind === 'invalid-json' ? '{' : kind === 'text-size' ? ' '.repeat(1024 * 1024 + 1) : JSON.stringify({
+      ...base,
+      ...(kind === 'board' ? { board: { width: 1000000, height: 1000000 } } : {}),
+      ...(kind === 'bounds' ? { blocks: [{ ...base.blocks[0], cells: [[3, 0]] }] } : {}),
+      ...(kind === 'conversion' ? { win_condition: { type: 'position', positions: [{ match: { shape: [null] }, col: 1, row: 0 }] } } : {}),
     })
+    const read = await importText(container, text, kind === 'file-size' ? 1024 * 1024 + 1 : 200)
+    await waitFor(() => expect(screen.getByText(kind === 'bounds' ? /bounds/i : kind === 'board' ? /2 to 12/ : kind.includes('size') ? /1 MiB/ : kind === 'conversion' ? /Cannot read properties of null/ : /JSON|property name/i, { selector: 'div' })).toBeDefined())
+    expect(read).toHaveBeenCalledTimes(kind === 'file-size' ? 0 : 1)
+    expect((screen.getByPlaceholderText('Puzzle title') as HTMLInputElement).value).toBe('Unsaved draft')
+    click('Clear Puzzle'); expect(confirm).toHaveBeenCalledOnce()
+    click('Undo')
+    expect((screen.getByPlaceholderText('Puzzle title') as HTMLInputElement).value).toBe('draft')
+    click('Clear Puzzle'); expect(confirm).toHaveBeenCalledOnce()
+  })
+
+  it('imports atomically, resets history and dirty state, and tries the imported puzzle', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const { container, onTryIt } = creator()
+    title('old draft')
+    await importText(container, JSON.stringify(base))
+    await screen.findByText('Imported "draft" from JSON')
+    expect((screen.getByRole('button', { name: 'Undo' }) as HTMLButtonElement).disabled).toBe(true)
+    click('Import JSON'); expect(confirm).not.toHaveBeenCalled()
+    click('Try It'); expect(onTryIt).toHaveBeenCalledOnce()
+    expect(onTryIt.mock.calls[0][0]).toMatchObject(base)
+  })
+
+  it('keeps an edited draft when the initialPuzzle prop changes', () => {
+    const view = creator(base)
+    title('Keep my edit')
+    view.rerender(h(StrictMode, null, h(PuzzleCreator, { initialPuzzle: { ...base, id: 'other' }, onBack: vi.fn(), onTryIt: view.onTryIt })))
+    click('Try It')
+    expect(view.onTryIt.mock.lastCall![0]).toMatchObject({ id: 'draft', title: 'Keep my edit' })
+  })
+
+  it('returns to the clean snapshot after undoing a metadata edit', () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    creator(base)
+    title('Dirty'); click('Undo'); click('Clear Puzzle')
+    expect(confirm).not.toHaveBeenCalled()
+  })
+
+  it('rejects Try It for an empty draft', () => {
+    const { onTryIt } = creator()
+    click('Try It')
+    expect(screen.getByText(/Add at least one block/)).toBeDefined()
+    expect(onTryIt).not.toHaveBeenCalled()
+  })
+
+  it('defends color sinks for directly supplied unsafe state', () => {
+    const state = makeInitialVisualState(base)
     state.selectedBlockId = 'A'
-    const onChange = (next: VisualState) => { state = next }
-    let tree = PuzzleEditorVisual({ state, onChange })
-    const blue = elements(tree).find((props) => (props.style as { backgroundColor?: string })?.backgroundColor === '#0000ff' && typeof props.onClick === 'function')!
-    ;(blue.onClick as () => void)()
-    const expected = { type: 'position', positions: [{ match: { appearance: { type: 'plain', color: '#0000ff' } }, col: 1, row: 0 }] }
-    expect(visualStateToPuzzleJSON(state).win_condition).toEqual(expected)
-    state = { ...state, activePhase: 'win', activeTool: 'A' }
-    tree = PuzzleEditorVisual({ state, onChange })
-    const cells = elements(tree).filter((props) => typeof props.onMouseDown === 'function')
-    ;(cells[2].onMouseDown as () => void)()
-    expect(visualStateToPuzzleJSON(state).win_condition).toEqual({
-      ...expected, positions: [{ ...expected.positions[0], col: 2 }],
-    })
+    state.blocks[0].color = 'url(https://invalid.example/probe)'
+    const { container } = editor(state)
+    expect(container.innerHTML).not.toContain('invalid.example')
+    expect(container.innerHTML).toContain('rgb(128, 128, 128)')
   })
 
-  it('renders and tries an any_of puzzle after an appearance edit without throwing', () => {
-    const initialPuzzle: PuzzleJSON = {
-      id: 'any-edit', board: { width: 3, height: 2 },
-      blocks: [{ id: 'A', movable: true, cells: [[0, 0]], appearance: { type: 'plain', color: '#ff0000' } }],
-      win_condition: { type: 'any_of', conditions: [
-        { type: 'position', positions: [{ match: { appearance: { color: '#ff0000' } }, col: 1, row: 0 }] },
-        { type: 'description_only' },
-      ] },
-    }
-    const onTryIt = vi.fn()
-    PuzzleCreator({ initialPuzzle, onBack: vi.fn(), onTryIt })
-    const state = hooks.slots[0] as VisualState
-    hooks.slots[0] = { ...state, blocks: state.blocks.map((block) => ({ ...block, color: '#0000ff' })) }
-    hooks.cursor = 0
-    const tree = PuzzleCreator({ initialPuzzle, onBack: vi.fn(), onTryIt })
-    click(tree, 'Try It')
-    expect(onTryIt).toHaveBeenCalledOnce()
-    expect(onTryIt.mock.calls[0][0].win_condition).toEqual({
-      type: 'any_of', conditions: [
-        { type: 'position', positions: [{ match: { appearance: { type: 'plain', color: '#0000ff' } }, col: 1, row: 0 }] },
-        { type: 'description_only' },
-      ],
-    })
+  it('erases occupied win cells with mouse down and drag without selecting', () => {
+    const state = makeInitialVisualState(base)
+    state.activePhase = 'win'; state.activeTool = 'erase'; state.selectedBlockId = null
+    state.winGrid[0][0] = 'A'
+    const view = editor(state)
+    const targets = gridCells(view.container)
+    expect(targets).toHaveLength(6)
+    fireEvent.mouseDown(targets[0]); fireEvent.mouseEnter(targets[1], { buttons: 1 })
+    expect(view.state().activeTool).toBe('erase')
+    expect(view.state().selectedBlockId).toBeNull()
+    expect(view.state().winGrid[0].slice(0, 2)).toEqual(['?', '?'])
   })
 
-  it('does not revive imported selectors after erasing/repainting a target, and undo restores them', () => {
-    const initialPuzzle: PuzzleJSON = {
-      id: 'target-lifetime', board: { width: 3, height: 2 },
-      blocks: [{ id: 'A', movable: true, cells: [[0, 0]], appearance: { type: 'plain', color: '#ff0000' } }],
-      win_condition: { type: 'position', positions: [{ match: { appearance: { color: '#ff0000' }, shape: [[0, 0]] }, col: 1, row: 0 }] },
-    }
-    function renderCreator() {
-      hooks.cursor = 0
-      return PuzzleCreator({ initialPuzzle, onBack: vi.fn(), onTryIt: vi.fn() })
-    }
-    function editor() {
-      const props = elements(renderCreator()).find((props) => 'state' in props && 'onChange' in props)!
-      return PuzzleEditorVisual(props as unknown as Parameters<typeof PuzzleEditorVisual>[0])
-    }
-    function paint(index: number) {
-      const cells = elements(editor()).filter((props) => typeof props.onMouseDown === 'function')
-      ;(cells[index].onMouseDown as () => void)()
-    }
-    renderCreator()
-    hooks.slots[0] = { ...(hooks.slots[0] as VisualState), activePhase: 'win', activeTool: 'erase' }
-    paint(1)
-    expect((hooks.slots[0] as VisualState).importedWin).toBeUndefined()
-    expect((hooks.slots[0] as VisualState).targetMatches).toEqual({})
-    click(editor(), 'Undo')
-    expect(visualStateToPuzzleJSON(hooks.slots[0] as VisualState).win_condition).toEqual(initialPuzzle.win_condition)
-    paint(1)
-    hooks.slots[0] = { ...(hooks.slots[0] as VisualState), activeTool: 'A' }
-    paint(1)
-    expect(visualStateToPuzzleJSON(hooks.slots[0] as VisualState).win_condition).toEqual({
-      type: 'position', positions: [{ match: { appearance: { type: 'plain', color: '#ff0000' } }, col: 1, row: 0 }],
-    })
-    click(editor(), 'Undo')
-    expect((hooks.slots[0] as VisualState).winGrid[0][1]).toBe('?')
-    click(editor(), 'Undo')
-    expect(visualStateToPuzzleJSON(hooks.slots[0] as VisualState).win_condition).toEqual(initialPuzzle.win_condition)
+  it.each(['position', 'any_of'] as const)('exports blue selectors and tries %s after real appearance edits', type => {
+    const puzzle: PuzzleJSON = { ...base, win_condition: type === 'any_of' ? { type, conditions: [base.win_condition, { type: 'description_only' }] } : base.win_condition }
+    const { container, onTryIt } = creator(puzzle)
+    click('A'); blue(container); click('Try It')
+    const position = { type: 'position', positions: [{ match: { appearance: { type: 'plain', color: '#0000ff' }, shape: [[0, 0]] }, col: 1, row: 0 }] }
+    expect(onTryIt.mock.calls[0][0].win_condition).toEqual(type === 'any_of' ? { type, conditions: [position, { type: 'description_only' }] } : position)
   })
 
-  it.each(['position', 'any_of'] as const)('detaches erased/recreated start blocks for %s without losing the goal on selection/metadata edits', (type) => {
-    const position = { type: 'position' as const, positions: [{ match: { appearance: { color: '#ff0000' }, shape: [[0, 0]] as [number, number][] }, col: 1, row: 0 }] }
-    const initialPuzzle: PuzzleJSON = {
-      id: 'block-lifetime', board: { width: 3, height: 2 },
-      blocks: [{ id: 'A', movable: true, cells: [[0, 0]], appearance: { type: 'plain', color: '#ff0000' } }],
-      win_condition: type === 'any_of' ? { type, conditions: [position, { type: 'description_only' }] } : position,
-    }
-    let state = makeInitialVisualState(initialPuzzle)
-    const onChange = (next: VisualState) => { state = next }
-    const editor = () => PuzzleEditorVisual({ state, onChange })
-    const originalImport = state.importedWin
-    // Selection and metadata use the real editor setter and must not discard any_of.
-    const blockButton = elements(editor()).find((props) => Array.isArray(props.children) && props.children.includes('A') && typeof props.onClick === 'function')!
-    ;(blockButton.onClick as () => void)()
-    const title = elements(editor()).find((props) => props.placeholder === 'Puzzle title')!
-    ;(title.onChange as (event: { target: { value: string } }) => void)({ target: { value: 'New title' } })
-    expect(state.importedWin).toBe(originalImport)
-    expect(visualStateToPuzzleJSON(state).win_condition).toEqual(initialPuzzle.win_condition)
-    state = { ...state, activeTool: 'erase' }
-    const beforeErase = state
-    const paint = () => {
-      const cell = elements(editor()).find((props) => typeof props.onMouseDown === 'function')!
-      ;(cell.onMouseDown as () => void)()
-    }
-    paint()
-    expect(state.importedBlockSnapshots).toEqual({})
-    expect(state.targetMatches).toEqual({})
-    expect(beforeErase.importedBlockSnapshots?.A).toBeDefined()
-    expect(beforeErase.importedWin).toBe(originalImport)
+  it('moves an edited blue target through real mouse handlers', () => {
+    const state = makeInitialVisualState(base)
+    state.selectedBlockId = 'A'; state.activePhase = 'win'; state.activeTool = 'A'
+    const view = editor(state)
+    blue(view.container)
+    fireEvent.mouseDown(gridCells(view.container)[2])
+    expect(visualStateToPuzzleJSON(view.state()).win_condition).toEqual({ type: 'position', positions: [{ match: { appearance: { type: 'plain', color: '#0000ff' }, shape: [[0, 0]] }, col: 2, row: 0 }] })
+  })
+
+  it('does not revive erased target selectors and undo restores the original association', () => {
+    const { container, onTryIt } = creator(base)
+    click('Win Grid'); click('Erase')
+    fireEvent.mouseDown(gridCells(container)[1]); fireEvent.mouseUp(container.firstChild!)
+    click('Undo'); click('Try It')
+    expect(onTryIt.mock.lastCall![0].win_condition).toEqual(base.win_condition)
+    fireEvent.mouseDown(gridCells(container)[1]); fireEvent.mouseUp(container.firstChild!)
+    click('Erase'); click('A'); fireEvent.mouseDown(gridCells(container)[1])
+    click('Try It')
+    expect(onTryIt.mock.lastCall![0].win_condition).toEqual({ type: 'position', positions: [{ match: { appearance: { type: 'plain', color: '#ff0000' } }, col: 1, row: 0 }] })
+    click('Undo'); click('Try It')
+    expect(onTryIt.mock.lastCall![0].win_condition).toEqual({ type: 'position', positions: [{ match: { appearance: { type: 'plain', color: '#ff0000' } }, col: 0, row: 0 }] })
+  })
+
+  it.each(['position', 'any_of'] as const)('detaches erased/recreated start blocks for %s but retains metadata goals', type => {
+    const puzzle: PuzzleJSON = { ...base, win_condition: type === 'any_of' ? { type, conditions: [base.win_condition, { type: 'description_only' }] } : base.win_condition }
+    const state = makeInitialVisualState(puzzle)
+    const view = editor(state)
+    click('A'); title('New title')
+    expect(visualStateToPuzzleJSON(view.state()).win_condition).toEqual(puzzle.win_condition)
+    click('Erase'); fireEvent.mouseDown(gridCells(view.container)[0]); fireEvent.mouseUp(view.container.firstChild!)
+    expect(view.state().importedBlockSnapshots).toEqual({})
+    expect(view.state().targetMatches).toEqual({})
+    expect(state.importedBlockSnapshots?.A).toBeDefined()
+    if (type === 'any_of') expect(view.state().importedWin?.targetBlockIds).toEqual({})
+    else expect(view.state().importedWin).toBeUndefined()
+    click('Erase'); click('A'); fireEvent.mouseDown(gridCells(view.container)[0])
     if (type === 'any_of') {
-      expect(state.importedWin?.targetBlockIds).toEqual({})
-      expect(visualStateToPuzzleJSON(state).win_condition).toEqual(initialPuzzle.win_condition)
-    } else {
-      expect(state.importedWin).toBeUndefined()
-    }
-    state = { ...state, activeTool: 'A' }
-    paint()
-    // Recreated cells cannot reattach the old, deliberately underspecified match.
-    if (type === 'any_of') {
-      state = { ...state, blocks: state.blocks.map((block) => ({ ...block, color: '#0000ff' })) }
-      expect(visualStateToPuzzleJSON(state).win_condition).toEqual(initialPuzzle.win_condition)
-    } else {
-      expect(visualStateToPuzzleJSON(state).win_condition).toEqual({
-        type: 'position', positions: [{ match: { appearance: { type: 'plain', color: '#ff0000' } }, col: 1, row: 0 }],
-      })
-    }
+      blue(view.container)
+      expect(visualStateToPuzzleJSON(view.state()).win_condition).toEqual(puzzle.win_condition)
+    } else expect(visualStateToPuzzleJSON(view.state()).win_condition).toEqual({ type: 'position', positions: [{ match: { appearance: { type: 'plain', color: '#ff0000' } }, col: 1, row: 0 }] })
   })
 
-  it('does not allow grid interactions to overwrite a preserved any_of goal', () => {
+  it('does not overwrite a preserved any_of goal with grid interactions', () => {
     const state = { ...makeInitialVisualState(), activePhase: 'win' as const, winType: 'any_of' as const, activeTool: 'A' }
-    const onChange = vi.fn()
-    const tree = PuzzleEditorVisual({ state, onChange })
-    const cell = elements(tree).find((props) => typeof props.onMouseDown === 'function')!
-    ;(cell.onMouseDown as () => void)()
-    expect(onChange).not.toHaveBeenCalled()
+    const view = editor(state)
+    fireEvent.mouseDown(gridCells(view.container)[0])
+    expect(view.state()).toBe(state)
   })
 })

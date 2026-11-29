@@ -24,25 +24,37 @@ export function snapshotAuthoringState(state: VisualState): string {
   })
 }
 
-export function replaceAuthoringStateFromPuzzle(puzzle: PlayablePuzzle): {
+export interface AuthoringState {
   visualState: VisualState
+  undoHistory: VisualState[]
   cleanSnapshot: string
-} {
-  const visualState = { ...defaultVisualState(), ...puzzleJSONToVisualState(puzzle) }
-  return {
-    visualState,
-    cleanSnapshot: snapshotAuthoringState(visualState),
-  }
 }
 
-export function clearAuthoringState(): {
-  visualState: VisualState
-  cleanSnapshot: string
-} {
-  const visualState = defaultVisualState()
-  return {
-    visualState,
-    cleanSnapshot: snapshotAuthoringState(visualState),
+export type AuthoringAction =
+  | { type: 'edit'; visualState: VisualState }
+  | { type: 'undo' }
+  | { type: 'import'; state: AuthoringState }
+  | { type: 'clear' }
+
+export function initializeAuthoringState(puzzle?: PlayablePuzzle): AuthoringState {
+  const visualState = makeInitialVisualState(puzzle)
+  return { visualState, undoHistory: [], cleanSnapshot: snapshotAuthoringState(visualState) }
+}
+
+// Every transition is pure: React can replay it without duplicating history or
+// scheduling another state update. Import validation and conversion happen before dispatch.
+export function authoringReducer(state: AuthoringState, action: AuthoringAction): AuthoringState {
+  switch (action.type) {
+    case 'edit':
+      return { ...state, visualState: action.visualState, undoHistory: pushUndoHistory(state.undoHistory, state.visualState) }
+    case 'undo': {
+      const { restored, nextHistory } = popUndoHistory(state.undoHistory)
+      return restored ? { ...state, visualState: restored, undoHistory: nextHistory } : state
+    }
+    case 'import':
+      return action.state
+    case 'clear':
+      return initializeAuthoringState()
   }
 }
 
@@ -94,15 +106,4 @@ export function reconcileAuthoringAssociations(previous: VisualState, next: Visu
     }
   }
   return { ...next, targetMatches, importedBlockSnapshots, importedWin }
-}
-
-export function applyVisualStateChange(
-  previous: VisualState,
-  next: VisualState,
-  history: VisualState[],
-): { nextState: VisualState; nextHistory: VisualState[] } {
-  return {
-    nextState: next,
-    nextHistory: pushUndoHistory(history, previous),
-  }
 }

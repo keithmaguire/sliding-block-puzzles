@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useReducer, useRef, useState } from 'react'
 import { normalizePuzzleJSONInput } from '../puzzleTypes'
 import { assertPuzzleJSONSize, assertPuzzleJSONTextSize } from '../puzzleLimits'
 import type { PlayablePuzzle, PuzzleJSON } from '../puzzleTypes'
@@ -6,12 +6,9 @@ import { saveAuthoredCustomPuzzleRecord } from '../customPuzzles'
 import { PuzzleEditorVisual } from './PuzzleEditorVisual'
 import { visualStateToPuzzleJSON, visualStateToPuzzleMetadata, type VisualState } from './puzzleEditorState'
 import {
-  applyVisualStateChange,
+  authoringReducer,
   canTryPuzzle,
-  clearAuthoringState,
-  makeInitialVisualState,
-  popUndoHistory,
-  replaceAuthoringStateFromPuzzle,
+  initializeAuthoringState,
   snapshotAuthoringState,
 } from './puzzleCreatorState'
 
@@ -22,9 +19,9 @@ interface Props {
 }
 
 export function PuzzleCreator({ onBack, onTryIt, initialPuzzle }: Props) {
-  const [visualState, setVisualState] = useState<VisualState>(() => makeInitialVisualState(initialPuzzle))
-  const [undoHistory, setUndoHistory] = useState<VisualState[]>([])
-  const [cleanSnapshot, setCleanSnapshot] = useState<string>(() => snapshotAuthoringState(makeInitialVisualState(initialPuzzle)))
+  const [{ visualState, undoHistory, cleanSnapshot }, dispatch] = useReducer(
+    authoringReducer, initialPuzzle, initializeAuthoringState,
+  )
   const [addedMsg, setAddedMsg] = useState<string | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
@@ -70,10 +67,8 @@ export function PuzzleCreator({ onBack, onTryIt, initialPuzzle }: Props) {
       assertPuzzleJSONTextSize(text)
       const parsed = JSON.parse(text) as unknown
       const puzzle = normalizePuzzleJSONInput(parsed)
-      const next = replaceAuthoringStateFromPuzzle(puzzle)
-      setVisualState(next.visualState)
-      setUndoHistory([])
-      setCleanSnapshot(next.cleanSnapshot)
+      const state = initializeAuthoringState(puzzle)
+      dispatch({ type: 'import', state })
       showAddedMessage(`Imported "${puzzle.id}" from JSON`)
       setErrorMsg(null)
     } catch (error) {
@@ -99,27 +94,17 @@ export function PuzzleCreator({ onBack, onTryIt, initialPuzzle }: Props) {
     if (isDirty && !window.confirm('Clear the current puzzle and start over?')) {
       return
     }
-    const next = clearAuthoringState()
-    setVisualState(next.visualState)
-    setUndoHistory([])
-    setCleanSnapshot(next.cleanSnapshot)
+    dispatch({ type: 'clear' })
     setErrorMsg(null)
     setAddedMsg(null)
   }
 
   function handleVisualStateChange(next: VisualState) {
-    setVisualState((previous) => {
-      setUndoHistory((history) => applyVisualStateChange(previous, next, history).nextHistory)
-      return next
-    })
+    dispatch({ type: 'edit', visualState: next })
   }
 
   function handleUndo() {
-    setUndoHistory((history) => {
-      const { nextHistory, restored } = popUndoHistory(history)
-      if (restored) setVisualState(restored)
-      return nextHistory
-    })
+    dispatch({ type: 'undo' })
   }
 
   function handleTryIt() {

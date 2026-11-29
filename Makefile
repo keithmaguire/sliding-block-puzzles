@@ -1,16 +1,15 @@
-.PHONY: all build wasm solve test test-wasm test-https test-browser-security clean serve https-serve serve-https cert-https
+.PHONY: all build wasm solve test test-wasm test-https test-browser-security test-pwa-cache clean serve https-serve serve-https cert-https
 
 # Build everything: Go WASM + React app
 all: build
 
-# Full production build
-build: wasm
+# npm owns the build pipeline, including a single WASM build.
+build:
 	cd web && npm run build
 
-# Build Go WASM binary and copy wasm_exec.js into web/public/
+# Delegate to the same WASM operation used by the production build.
 wasm:
-	cd core && GOARCH=wasm GOOS=js go build -o ../web/public/sliding-puzzle.wasm ./cmd/wasm/
-	cp $$(go env GOROOT)/lib/wasm/wasm_exec.js web/public/wasm_exec.js
+	cd web && npm run build:wasm
 
 # Compute min_moves for any puzzle that doesn't have it yet.
 # Run this after adding new puzzle JSON files.
@@ -34,6 +33,10 @@ test-https:
 # Actual production-App import tests (requires Chromium and Node 22.12+).
 test-browser-security: build
 	node scripts/test_browser_security.cjs
+
+# Verify first install, offline use, cache cleanup, and deployment updates.
+test-pwa-cache: build
+	node scripts/test_pwa_cache.cjs
 
 # Serve the production build locally (requires a static file server)
 serve:

@@ -35,7 +35,7 @@ with no backend required.
 | Tool | Minimum version | Notes |
 |------|----------------|-------|
 | Go   | 1.21           | For the WASM engine |
-| Node | 22.12          | For the React frontend and browser regression runner |
+| Node | 22.13          | For the React frontend, jsdom tests, and browser regression runners |
 | npm  | 9              | Bundled with Node |
 
 ## Getting started
@@ -71,7 +71,9 @@ cd web && npm run dev
 ```
 
 Rerun `make wasm` whenever the Go core changes. The dev server picks up the
-new binary automatically.
+new binary automatically. The npm scripts in `web/package.json` own the build:
+`make wasm` delegates to `npm run build:wasm`, and `make build` delegates to
+`npm run build` (which builds WASM once, then TypeScript and Vite).
 
 ## Running tests
 
@@ -81,17 +83,36 @@ make test-wasm  # Real Go WASM runtime/session boundary regressions (requires No
 cd web && npm test && npm run lint
 ```
 
-Additional security checks, from the repository root:
+Interaction tests mount real React components/hooks in jsdom under StrictMode;
+pure model tests run in Node. Both run with `npm test`.
+
+Additional security and offline-cache checks, from the repository root:
 
 ```bash
 make test-https             # Python + OpenSSL, temporary loopback test server
 make test-browser-security  # Builds app, then tests real imports in headless Chromium
+make test-pwa-cache         # Builds app, then tests actual service-worker cache lifecycle
 cd web && npm audit && npm audit --omit=dev
 ```
 
 Set `CHROMIUM=/path/to/chromium` if `chromium-browser` is not on PATH.
 The browser test uses a temporary profile and loopback server, blocks external
 page requests, and verifies malicious imports leave the current draft intact.
+
+## Offline resources and updates
+
+Workbox's revisioned precache is the sole caching owner for bundled app assets,
+fonts, `wasm_exec.js`, WASM, the puzzle index, and puzzle JSON. A completed
+service-worker installation makes that deployment available offline. On first
+visit (or development without a controlling worker), ordinary fetches require
+the network and propagate failures; there is no second application cache.
+
+Deploy the whole `web/dist/` together. Changed resources receive new revisions;
+the updated worker installs its complete precache before activation. Activation
+removes obsolete revisions and the four retired application/runtime caches,
+without deleting unrelated caches on the same origin. `make test-pwa-cache`
+verifies initial install, repeat/offline use, changed WASM/index deployments,
+and network failures outside worker control.
 
 ## Puzzle input safety
 
@@ -121,6 +142,7 @@ in worker threads with a five-second deadline.
 | `make test-wasm` | Run real Go WASM/JavaScript boundary regressions |
 | `make test-https` | Test HTTPS concurrency and handshake timeouts |
 | `make test-browser-security` | Build and run real-browser malicious-import checks |
+| `make test-pwa-cache` | Build and test service-worker offline/update behavior |
 | `make serve` | Serve `web/dist/` on `http://localhost:8080` via Python |
 | `make clean` | Remove compiled WASM binary and `web/dist/` |
 

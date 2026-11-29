@@ -4,7 +4,7 @@ import { groupIndexPuzzles } from '../puzzleTypes'
 import { getProgress } from '../progress'
 import { buildPuzzleWithMetadata, getCustomPuzzleRecords, removeCustomPuzzle, getHiddenPuzzleIds, hidePuzzle, restoreHiddenPuzzle } from '../customPuzzles'
 import { difficultyColor } from './difficultyColor'
-import { fetchJsonWithCache } from '../cachedFetch'
+import { fetchJson } from '../fetchJson'
 import { iconBtnStyle } from './sharedStyles'
 import { CogIcon } from './sharedUi'
 
@@ -54,7 +54,7 @@ export function PuzzleBrowser({ onSelect, onDocs, onEdit }: PuzzleBrowserProps) 
 
   useEffect(() => {
     mountedRef.current = true
-    fetchJsonWithCache<PuzzleIndex>(`${BASE_URL}puzzles/index.json`)
+    fetchJson<PuzzleIndex>(`${BASE_URL}puzzles/index.json`)
       .then((raw) => {
         if (!mountedRef.current) return
         setGroups(parseIndex(raw))
@@ -74,7 +74,7 @@ export function PuzzleBrowser({ onSelect, onDocs, onEdit }: PuzzleBrowserProps) 
   }, [])
 
   async function fetchLibraryPuzzle(entry: IndexEntry): Promise<PlayablePuzzle> {
-    const puzzle = await fetchJsonWithCache<PuzzleJSON>(`${BASE_URL}puzzles/${entry.file}`)
+    const puzzle = await fetchJson<PuzzleJSON>(`${BASE_URL}puzzles/${entry.file}`)
     return {
       ...puzzle,
       title: entry.title,

@@ -2,13 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { blockMatchesPhysicalMatch, type PhysicalMatch, type PlayablePuzzle, type PuzzleJSON } from '../puzzleTypes'
 import { removeBlockFromVisualState, visualStateToPuzzleJSON, visualStateToPuzzleMetadata } from './puzzleEditorState'
 import {
-  applyVisualStateChange,
+  authoringReducer,
   canTryPuzzle,
-  clearAuthoringState,
+  initializeAuthoringState,
   makeInitialVisualState,
   popUndoHistory,
   pushUndoHistory,
-  replaceAuthoringStateFromPuzzle,
   snapshotAuthoringState,
 } from './puzzleCreatorState'
 
@@ -92,7 +91,10 @@ describe('PuzzleCreator authoring state', () => {
     const previousState = makeInitialVisualState(EDIT_PUZZLE)
     const previousDirtyState = { ...previousState, title: 'Unsaved Local Change', width: 6 }
 
-    const next = replaceAuthoringStateFromPuzzle(IMPORT_PUZZLE)
+    const previous = authoringReducer(initializeAuthoringState(EDIT_PUZZLE), { type: 'edit', visualState: previousDirtyState })
+    const next = authoringReducer(previous, { type: 'import', state: initializeAuthoringState(IMPORT_PUZZLE) })
+    expect(next.undoHistory).toEqual([])
+    expect(previous.undoHistory).toHaveLength(1)
     const importedPuzzle = visualStateToPuzzleJSON(next.visualState)
 
     expect(snapshotAuthoringState(previousDirtyState)).not.toBe(next.cleanSnapshot)
@@ -354,7 +356,10 @@ describe('PuzzleCreator authoring state', () => {
   })
 
   it('clears the current authoring state back to the default blank puzzle', () => {
-    const next = clearAuthoringState()
+    const initial = initializeAuthoringState(EDIT_PUZZLE)
+    const dirty = authoringReducer(initial, { type: 'edit', visualState: { ...initial.visualState, title: 'Dirty' } })
+    const next = authoringReducer(dirty, { type: 'clear' })
+    expect(next.undoHistory).toEqual([])
     const puzzle = visualStateToPuzzleJSON(next.visualState)
 
     expect(next.cleanSnapshot).toBe(snapshotAuthoringState(next.visualState))
@@ -396,9 +401,18 @@ describe('PuzzleCreator authoring state', () => {
     const previous = { ...makeInitialVisualState(), title: 'Before' }
     const next = { ...previous, title: 'After' }
 
-    const applied = applyVisualStateChange(previous, next, [])
+    const initial = { ...initializeAuthoringState(), visualState: previous }
+    const applied = authoringReducer(initial, { type: 'edit', visualState: next })
 
-    expect(applied.nextState.title).toBe('After')
-    expect(applied.nextHistory.map((state) => state.title)).toEqual(['Before'])
+    expect(applied.visualState.title).toBe('After')
+    expect(applied.undoHistory.map((state) => state.title)).toEqual(['Before'])
+    expect(applied.cleanSnapshot).toBe(initial.cleanSnapshot)
+    expect(initial.undoHistory).toEqual([])
+    expect(authoringReducer(initial, { type: 'edit', visualState: next })).toEqual(applied)
+    const undone = authoringReducer(applied, { type: 'undo' })
+    expect(undone.visualState).toBe(previous)
+    expect(undone.undoHistory).toEqual([])
+    expect(undone.cleanSnapshot).toBe(initial.cleanSnapshot)
+    expect(authoringReducer(undone, { type: 'undo' })).toBe(undone)
   })
 })

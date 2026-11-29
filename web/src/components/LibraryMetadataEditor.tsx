@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { normalizePuzzleJSONInput, type PuzzleIndex } from '../puzzleTypes'
-import { fetchJsonWithCache } from '../cachedFetch'
+import { fetchJson } from '../fetchJson'
 import { assertPuzzleJSONSize, assertPuzzleJSONTextSize } from '../puzzleLimits'
 import { getCustomPuzzleRecords, updateCustomPuzzleMetadata } from '../customPuzzles'
 import { DocPage } from './DocPage'
@@ -40,7 +40,7 @@ export function LibraryMetadataEditor({ onBack }: Props) {
       setError(null)
       setNotice(null)
       try {
-        const index = await fetchJsonWithCache<PuzzleIndex>(`${BASE_URL}puzzles/index.json`)
+        const index = await fetchJson<PuzzleIndex>(`${BASE_URL}puzzles/index.json`)
         if (cancelled) return
         const custom = getCustomPuzzleRecords()
         const nextRows = buildRows(index, custom)

@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Direction, PuzzleApi, WasmResponse } from './types'
-import { fetchWithCache } from '../cachedFetch'
 
 interface GoRuntimeInstance {
   importObject: WebAssembly.Imports
@@ -76,7 +75,7 @@ export function useWasm(wasmPath = `${import.meta.env.BASE_URL}sliding-puzzle.wa
         if (!GoRuntime) throw new Error('wasm_exec.js not loaded')
 
         const go = new GoRuntime()
-        const wasmResponse = await fetchWithCache(wasmPath)
+        const wasmResponse = await fetch(wasmPath)
         const result = await WebAssembly.instantiateStreaming(
           wasmResponse,
           go.importObject,
