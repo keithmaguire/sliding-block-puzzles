@@ -1,6 +1,9 @@
 package core
 
-import "fmt"
+import (
+	"fmt"
+	"sort"
+)
 
 // Cell is a grid coordinate (col, row), zero-indexed from top-left.
 type Cell struct {
@@ -172,8 +175,7 @@ func (w *PositionCondition) Evaluate(_ Board, blocks map[string]*Block) bool {
 		}
 	}
 
-	used := make(map[string]bool, len(blocks))
-	return assignTargets(candidates, used, 0)
+	return assignTargets(candidates)
 }
 
 // AdjacencyCondition is satisfied when an authored target arrangement appears
@@ -213,7 +215,7 @@ func (w *AdjacencyCondition) Evaluate(_ Board, blocks map[string]*Block) bool {
 				break
 			}
 		}
-		if len(candidates) > 0 && assignTargets(candidates, make(map[string]bool, len(blocks)), 0) {
+		if len(candidates) > 0 && assignTargets(candidates) {
 			return true
 		}
 	}
@@ -239,16 +241,9 @@ func normaliseShape(cells []Cell) [][2]int {
 	for i, c := range cells {
 		norm[i] = [2]int{c.Col - minC, c.Row - minR}
 	}
-	// Insertion sort is fine for the small cell counts typical in puzzles.
-	for i := 1; i < len(norm); i++ {
-		key := norm[i]
-		j := i - 1
-		for j >= 0 && (norm[j][1] > key[1] || (norm[j][1] == key[1] && norm[j][0] > key[0])) {
-			norm[j+1] = norm[j]
-			j--
-		}
-		norm[j+1] = key
-	}
+	sort.Slice(norm, func(i, j int) bool {
+		return norm[i][1] < norm[j][1] || (norm[i][1] == norm[j][1] && norm[i][0] < norm[j][0])
+	})
 	return norm
 }
 
@@ -280,21 +275,32 @@ func topLeft(block *Block) Cell {
 	return Cell{Col: minC, Row: minR}
 }
 
-func assignTargets(candidates [][]string, used map[string]bool, idx int) bool {
-	if idx >= len(candidates) {
-		return true
-	}
-	for _, blockID := range candidates[idx] {
-		if used[blockID] {
-			continue
+// assignTargets finds a bipartite matching using augmenting paths. A block can
+// be reassigned to make room for a more constrained target; each search visits
+// each block at most once, bounding the work by O(targets * edges).
+func assignTargets(candidates [][]string) bool {
+	owner := make(map[string]int)
+	var augment func(int, map[string]bool) bool
+	augment = func(target int, seen map[string]bool) bool {
+		for _, id := range candidates[target] {
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			previous, assigned := owner[id]
+			if !assigned || augment(previous, seen) {
+				owner[id] = target
+				return true
+			}
 		}
-		used[blockID] = true
-		if assignTargets(candidates, used, idx+1) {
-			return true
-		}
-		delete(used, blockID)
+		return false
 	}
-	return false
+	for target := range candidates {
+		if !augment(target, make(map[string]bool)) {
+			return false
+		}
+	}
+	return true
 }
 
 // AnyOfCondition is satisfied when at least one of its sub-conditions is satisfied.

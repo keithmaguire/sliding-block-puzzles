@@ -257,7 +257,7 @@ export function PuzzleEditorVisual({ state, onChange, onUndo, canUndo = false }:
               }
               set({ activeTool: blk.id, selectedBlockId: blk.id })
             }}
-            style={{ borderColor: state.activeTool === blk.id ? blk.color : undefined }}
+            style={{ borderColor: state.activeTool === blk.id ? resolveBlockColor(blk.color) : undefined }}
           >
             <span style={{ color: resolveBlockColor(blk.color) }}>■</span> {blk.id}
           </ToolBtn>
@@ -322,7 +322,7 @@ export function PuzzleEditorVisual({ state, onChange, onUndo, canUndo = false }:
                     style={{
                       width: EDITOR_CELL_SIZE,
                       height: EDITOR_CELL_SIZE,
-                      background: bg,
+                      backgroundColor: bg,
                       ...(blk
                         ? joinedCellBorderStyle(blockCells, col, row, 1, blockBorderColor)
                         : {
@@ -374,7 +374,7 @@ export function PuzzleEditorVisual({ state, onChange, onUndo, canUndo = false }:
                     style={{
                       width: 22, height: 22, borderRadius: 4, border: '2px solid',
                       borderColor: selectedBlock.color === c ? 'white' : (c === '#ffffff' ? 'rgba(255,255,255,0.28)' : 'transparent'),
-                      background: c, cursor: 'pointer', padding: 0,
+                      backgroundColor: c, cursor: 'pointer', padding: 0,
                     }}
                   />
                 ))}

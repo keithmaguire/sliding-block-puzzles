@@ -314,17 +314,15 @@ describe('PuzzleCreator authoring state', () => {
     })
   })
 
-  it('updates affected nested any_of selectors without losing unrelated alternatives', () => {
+  it('updates affected any_of selectors without losing unrelated alternatives', () => {
     const partial: PhysicalMatch = { appearance: { color: '#06b6d4' } }
     const state = makeInitialVisualState({
       ...EDIT_PUZZLE,
       win_condition: {
         type: 'any_of', conditions: [
           EDIT_PUZZLE.win_condition,
-          { type: 'any_of', conditions: [
-            { type: 'adjacency', positions: [{ match: partial, col: 0, row: 0 }] },
-            { type: 'description_only' },
-          ] },
+          { type: 'adjacency', positions: [{ match: partial, col: 0, row: 0 }] },
+          { type: 'description_only' },
         ],
       },
     })
@@ -334,10 +332,8 @@ describe('PuzzleCreator authoring state', () => {
     expect(result.win_condition).toEqual({
       type: 'any_of', conditions: [
         { type: 'position', positions: [{ match: { appearance: { type: 'plain', color: '#0000ff' } }, col: 2, row: 1 }] },
-        { type: 'any_of', conditions: [
-          { type: 'adjacency', positions: [{ match: partial, col: 0, row: 0 }] },
-          { type: 'description_only' },
-        ] },
+        { type: 'adjacency', positions: [{ match: partial, col: 0, row: 0 }] },
+        { type: 'description_only' },
       ],
     })
   })

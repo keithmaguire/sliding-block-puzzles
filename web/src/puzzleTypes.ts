@@ -1,5 +1,7 @@
 // Puzzle JSON format types (mirrors the Go loader's puzzleJSON struct).
 import { sanitizeSvgFragment } from './svgSafety'
+import { isSafePuzzleColor } from './colorSafety'
+import { assertPuzzleResourceLimits } from './puzzleLimits'
 
 export type PuzzleTextColor = 'white' | 'black'
 export type PuzzleAppearanceType = 'plain' | 'text' | 'svg'
@@ -169,7 +171,7 @@ export interface BlockMeta {
 }
 
 export function resolveBlockColor(color: string): string {
-  return color === 'background' ? 'var(--frame-bg)' : color
+  return color === 'background' ? 'var(--frame-bg)' : isSafePuzzleColor(color) ? color : '#808080'
 }
 
 export function buildBlockMeta(puzzle: PuzzleJSON): Record<string, BlockMeta> {
@@ -273,6 +275,7 @@ export function normalizePuzzleJSONInput(input: unknown): PuzzleJSON {
   if (!raw.board || typeof raw.board !== 'object' || Array.isArray(raw.board)) {
     throw new Error('Puzzle JSON is missing a valid board')
   }
+  assertPuzzleResourceLimits(input)
   const { width, height } = raw.board
   if (!Number.isInteger(width) || !Number.isInteger(height) || width < 2 || height < 2) {
     throw new Error('Puzzle JSON board width and height must be integers >= 2')
@@ -343,8 +346,8 @@ function validateBlock(block: unknown, width: number, height: number, blockIds: 
   }
   const appearanceObj = appearance as Record<string, unknown>
   assertAllowedKeys(appearanceObj, ['type', 'color', 'value', 'text_color'], 'block appearance')
-  if (typeof appearanceObj.color !== 'string' || appearanceObj.color.trim() === '') {
-    throw new Error('Puzzle JSON appearance.color must be a non-empty string')
+  if (!isSafePuzzleColor(appearanceObj.color)) {
+    throw new Error('Puzzle JSON appearance.color must be a safe CSS color or background')
   }
   switch (appearanceObj.type) {
     case 'plain':
@@ -470,8 +473,8 @@ function validateAppearanceCriteria(raw: unknown) {
   if (appearance.type != null && appearance.type !== 'plain' && appearance.type !== 'text' && appearance.type !== 'svg') {
     throw new Error('Puzzle JSON match.appearance.type must be plain, text, or svg')
   }
-  if (appearance.color != null && (typeof appearance.color !== 'string' || appearance.color.trim() === '')) {
-    throw new Error('Puzzle JSON match.appearance.color must be a non-empty string')
+  if (appearance.color != null && !isSafePuzzleColor(appearance.color)) {
+    throw new Error('Puzzle JSON match.appearance.color must be a safe CSS color or background')
   }
   if (appearance.value != null && (typeof appearance.value !== 'string' || appearance.value === '')) {
     throw new Error('Puzzle JSON match.appearance.value must be a non-empty string')

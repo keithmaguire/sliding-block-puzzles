@@ -1,4 +1,4 @@
-.PHONY: all build wasm solve test test-wasm clean serve https-serve serve-https cert-https
+.PHONY: all build wasm solve test test-wasm test-https test-browser-security clean serve https-serve serve-https cert-https
 
 # Build everything: Go WASM + React app
 all: build
@@ -26,6 +26,14 @@ test:
 # Run real Go WASM/JavaScript boundary regressions (requires Node).
 test-wasm:
 	bash scripts/test_wasm_runtime.sh
+
+# Loopback-only HTTPS tests with temporary certificates (requires OpenSSL).
+test-https:
+	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p 'test_serve_https.py' -v
+
+# Actual production-App import tests (requires Chromium and Node 22.12+).
+test-browser-security: build
+	node scripts/test_browser_security.cjs
 
 # Serve the production build locally (requires a static file server)
 serve:

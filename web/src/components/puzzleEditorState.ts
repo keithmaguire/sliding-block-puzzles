@@ -15,6 +15,7 @@ import {
   type WinCondition,
 } from '../puzzleTypes'
 import { CUSTOM_GROUP_ID, CUSTOM_GROUP_TITLE, normalizeCustomMetadata } from '../customPuzzles'
+import { assertPuzzleResourceLimits, BOARD_MIN_SIZE, BOARD_MAX_SIZE } from '../puzzleLimits'
 
 type CellValue = string
 export type WinType = 'position' | 'adjacency' | 'description_only' | 'any_of'
@@ -58,8 +59,8 @@ export interface VisualState {
   removableBlocks: string[]
 }
 
-export const EDITOR_BOARD_MIN_SIZE = 2
-export const EDITOR_BOARD_MAX_SIZE = 12
+export const EDITOR_BOARD_MIN_SIZE = BOARD_MIN_SIZE
+export const EDITOR_BOARD_MAX_SIZE = BOARD_MAX_SIZE
 export const EDITOR_CELL_SIZE = 40
 export const FIXED_BLOCK_FALLBACK_COLOR = '#8a6f62'
 
@@ -255,6 +256,7 @@ export function visualStateToPuzzleMetadata(state: VisualState): PuzzleMetadata 
 }
 
 export function puzzleJSONToVisualState(puzzle: PlayablePuzzle): Partial<VisualState> {
+  assertPuzzleResourceLimits(puzzle)
   const { width, height } = puzzle.board
   const startGrid = makeGrid(height, width, '')
   const winGrid = makeGrid(height, width, '?')

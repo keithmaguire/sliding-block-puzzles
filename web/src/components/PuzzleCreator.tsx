@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { normalizePuzzleJSONInput } from '../puzzleTypes'
+import { assertPuzzleJSONSize, assertPuzzleJSONTextSize } from '../puzzleLimits'
 import type { PlayablePuzzle, PuzzleJSON } from '../puzzleTypes'
 import { saveAuthoredCustomPuzzleRecord } from '../customPuzzles'
 import { PuzzleEditorVisual } from './PuzzleEditorVisual'
@@ -64,7 +65,10 @@ export function PuzzleCreator({ onBack, onTryIt, initialPuzzle }: Props) {
 
   async function handleImportFile(file: File) {
     try {
-      const parsed = JSON.parse(await file.text()) as unknown
+      assertPuzzleJSONSize(file.size)
+      const text = await file.text()
+      assertPuzzleJSONTextSize(text)
+      const parsed = JSON.parse(text) as unknown
       const puzzle = normalizePuzzleJSONInput(parsed)
       const next = replaceAuthoringStateFromPuzzle(puzzle)
       setVisualState(next.visualState)

@@ -10,5 +10,7 @@ trap 'rm -rf -- "$tmp"' EXIT
 )
 # Use exactly the runtime shipped with the Go compiler used for the build,
 # matching the project's Makefile wasm target without changing web/public.
-node "$root/scripts/test_wasm_runtime.cjs" \
+# A JS timer cannot interrupt a blocked synchronous WASM export. Bound the
+# runtime from a separate OS process so complexity regressions fail, not hang.
+timeout --signal=TERM --kill-after=5s 30s node "$root/scripts/test_wasm_runtime.cjs" \
   "$tmp/sliding-puzzle.wasm" "$(go env GOROOT)/lib/wasm/wasm_exec.js"

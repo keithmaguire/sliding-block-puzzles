@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { normalizePuzzleJSONInput, type PuzzleIndex } from '../puzzleTypes'
 import { fetchJsonWithCache } from '../cachedFetch'
+import { assertPuzzleJSONSize, assertPuzzleJSONTextSize } from '../puzzleLimits'
 import { getCustomPuzzleRecords, updateCustomPuzzleMetadata } from '../customPuzzles'
 import { DocPage } from './DocPage'
 import {
@@ -122,7 +123,10 @@ export function LibraryMetadataEditor({ onBack }: Props) {
     const importedRows: EditorRow[] = []
 
     for (const file of Array.from(files)) {
-      const parsed = JSON.parse(await file.text()) as unknown
+      assertPuzzleJSONSize(file.size)
+      const text = await file.text()
+      assertPuzzleJSONTextSize(text)
+      const parsed = JSON.parse(text) as unknown
       const puzzle = normalizePuzzleJSONInput(parsed)
       importedRows.push(buildImportedRow(puzzle, file.name, nextGroups))
     }

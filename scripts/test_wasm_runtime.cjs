@@ -96,6 +96,52 @@ async function main() {
   assert.equal(getMoveCount(), 0)
   assert.equal(checkWin(), false)
   console.log(`PASS: real Go WASM zero-session round trip, success fields, ${malformed.length} malformed restores`)
+
+  // Real loadPuzzle -> GetState -> CheckWin path. All eleven disjoint pieces
+  // share a bounding-box origin; twelve identical targets used to enumerate
+  // 11! assignments on every win check, even for this roughly 2KB puzzle.
+  const target = { match: { appearance: { color: '#f00' } }, col: 0, row: 0 }
+  const adversarial = {
+    id: 'private-former-factorial-fixture',
+    board: { width: 12, height: 12 },
+    blocks: Array.from({ length: 11 }, (_, i) => ({
+      id: String(i + 1), cells: [[i + 1, 0], [0, i + 1]], movable: true,
+      appearance: { type: 'plain', color: '#f00' },
+    })),
+  }
+  for (const type of ['position', 'adjacency']) {
+    adversarial.win_condition = { type, positions: Array.from({ length: 12 }, () => target) }
+    const json = JSON.stringify(adversarial)
+    assert.ok(Buffer.byteLength(json) < 4096)
+    assert.equal(ok(loadPuzzle(json)).won, false, type)
+    assert.equal(checkWin(), false, type)
+    assert.equal(ok(getState()).won, false, type)
+    adversarial.win_condition.positions.pop()
+    assert.equal(ok(loadPuzzle(JSON.stringify(adversarial))).won, true, `${type} positive assignment`)
+    assert.equal(checkWin(), true, `${type} positive assignment`)
+  }
+
+  const beforeRejection = ok(getState())
+  const reversed = {
+    ...puzzle,
+    win_condition: {
+      type: 'position',
+      positions: [{ col: 0, row: 0, match: {
+        shape: Array.from({ length: 100000 }, (_, i) => [99999 - i, 0]),
+      } }],
+    },
+  }
+  const reversedJSON = JSON.stringify(reversed)
+  // Below the byte cap: this must hit the shape-count guard, not merely the
+  // overall size guard. Former insertion sort made this input quadratic.
+  assert.ok(Buffer.byteLength(reversedJSON) < 1024 * 1024)
+  const rejected = JSON.parse(loadPuzzle(reversedJSON))
+  assert.equal(rejected.ok, false)
+  assert.match(rejected.error, /limit.*144/)
+  assert.deepEqual(ok(getState()), beforeRejection)
+  assert.equal(checkWin(), true)
+  assert.equal(ok(loadPuzzle(JSON.stringify(puzzle))).won, false)
+  console.log(`PASS: real Go WASM factorial position/adjacency fixtures; rejected 100000 reversed selector (${Buffer.byteLength(reversedJSON)} bytes), runtime and state preserved`)
   process.exit(0) // The Go game's main intentionally never exits.
 }
 

@@ -35,7 +35,7 @@ with no backend required.
 | Tool | Minimum version | Notes |
 |------|----------------|-------|
 | Go   | 1.21           | For the WASM engine |
-| Node | 18             | For the React frontend |
+| Node | 22.12          | For the React frontend and browser regression runner |
 | npm  | 9              | Bundled with Node |
 
 ## Getting started
@@ -81,6 +81,36 @@ make test-wasm  # Real Go WASM runtime/session boundary regressions (requires No
 cd web && npm test && npm run lint
 ```
 
+Additional security checks, from the repository root:
+
+```bash
+make test-https             # Python + OpenSSL, temporary loopback test server
+make test-browser-security  # Builds app, then tests real imports in headless Chromium
+cd web && npm audit && npm audit --omit=dev
+```
+
+Set `CHROMIUM=/path/to/chromium` if `chromium-browser` is not on PATH.
+The browser test uses a temporary profile and loopback server, blocks external
+page requests, and verifies malicious imports leave the current draft intact.
+
+## Puzzle input safety
+
+Puzzle imports and the Go engine enforce a 1 MiB JSON limit, board axes of 2–12
+cells (at most 144 cells), at most 144 blocks/cells per block/selector cells,
+144 total win targets, and 32 non-nested `any_of` alternatives. Oversized files
+are rejected before reading and oversized boards before editor allocation.
+Colors accept named colors, hex, RGB/HSL functions, and the `background` token;
+resource URLs, variables, and other CSS expressions are rejected. Legacy invalid
+colors render using a safe fallback.
+
+Development dependencies are audited as well as production dependencies.
+`package.json` overrides Workbox's `glob` to patched 14.x because its upstream
+11.x range includes vulnerable glob/minimatch versions. The production PWA build
+and browser tests cover its `globSync` use; remove the override when Workbox
+adopts a patched range. Never expose development/test servers to untrusted networks.
+The HTTPS utility is for LAN testing, not production hosting; TLS handshakes run
+in worker threads with a five-second deadline.
+
 ## Make targets
 
 | Target | Description |
@@ -89,6 +119,8 @@ cd web && npm test && npm run lint
 | `make wasm`  | Compile Go WASM binary and copy `wasm_exec.js` into `web/public/` |
 | `make test`  | Run Go tests |
 | `make test-wasm` | Run real Go WASM/JavaScript boundary regressions |
+| `make test-https` | Test HTTPS concurrency and handshake timeouts |
+| `make test-browser-security` | Build and run real-browser malicious-import checks |
 | `make serve` | Serve `web/dist/` on `http://localhost:8080` via Python |
 | `make clean` | Remove compiled WASM binary and `web/dist/` |
 
